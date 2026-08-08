@@ -351,7 +351,7 @@ function Scene3D({ onRackDblClick }, ref) {
     })
 
     // Special Equips (CRAC, UPS, Cable Tray)
-    const EQUIP_3D: Record<string, { color: number; h: number }> = {
+    const EQUIP_3D: Record<string, { color: number; h: number; yOffset?: number; depth?: number }> = {
       CRAC:             { color: 0x60a5fa, h: 2.0 },
       UPS:              { color: 0xfde047, h: 1.8 },
       CABLE_TRAY:       { color: 0x6ee7b7, h: 0.12 },
@@ -364,16 +364,17 @@ function Scene3D({ onRackDblClick }, ref) {
       const cfg = EQUIP_3D[eq.kind] ?? { color: 0x888888, h: 1.0, yOffset: 0 }
       const isCable = eq.kind === 'CABLE_TRAY'
       const isWallTV = eq.kind === 'WALL_TV'
-      const yOffset = (cfg as any).yOffset ?? 0
+      const yOffset = cfg.yOffset ?? 0
       const yBase = isCable ? (eq.cablePath === 'underfloor' ? -0.727 : 3.2) : yOffset
       // WALL_TV: 가로(eq.w) × 세로높이(16:9비율) × 얇은깊이(cfg.depth)
       const geoW = eq.w * 0.9
       const geoH = isWallTV ? eq.w * 0.9 * (9 / 16) : cfg.h
-      const geoD = isWallTV ? (cfg as any).depth : eq.h * 0.9
+      const tvDepth = cfg.depth ?? 0.15
+      const geoD = isWallTV ? tvDepth : eq.h * 0.9
       const geo = new THREE.BoxGeometry(geoW, geoH, geoD)
       const mat = new THREE.MeshStandardMaterial({ color: cfg.color, transparent: isCable, opacity: isCable ? 0.6 : 1 })
       const mesh = new THREE.Mesh(geo, mat)
-      mesh.position.set(eq.x + eq.w / 2, yBase + geoH / 2, eq.y + (isWallTV ? (cfg as any).depth / 2 : eq.h / 2))
+      mesh.position.set(eq.x + eq.w / 2, yBase + geoH / 2, eq.y + (isWallTV ? tvDepth / 2 : eq.h / 2))
       if (eq.rotation) mesh.rotation.y = -eq.rotation * Math.PI / 180
       mesh.castShadow = !isCable
       mesh.add(new THREE.LineSegments(new THREE.EdgesGeometry(geo), new THREE.LineBasicMaterial({ color: 0x374151 })))

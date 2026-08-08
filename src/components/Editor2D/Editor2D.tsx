@@ -12,9 +12,13 @@ const EQUIP_COLOR: Record<EquipKind, string> = {
   UPS: '#fef08a',
   CABLE_TRAY: '#d1fae5',
   PDU: '#fde8d0',
+  FIRE_SUPPRESSION: '#fee2e2',
+  DESK: '#fef9c3',
+  WALL_TV: '#e0e7ff',
 }
 const EQUIP_LABEL: Record<EquipKind, string> = {
-  CRAC: '항온항습기', UPS: 'UPS', CABLE_TRAY: '통신배관', PDU: '분전반'
+  CRAC: '항온항습기', UPS: 'UPS', CABLE_TRAY: '통신배관', PDU: '분전반',
+  FIRE_SUPPRESSION: '소화설비', DESK: '책상', WALL_TV: '벽걸이TV',
 }
 
 export const Editor2D = forwardRef<SVGSVGElement>(function Editor2D(_, ref) {
@@ -498,11 +502,14 @@ export const Editor2D = forwardRef<SVGSVGElement>(function Editor2D(_, ref) {
             onClick={e => e.stopPropagation()}>
             <h4 style={{ margin:'0 0 14px', fontSize:14 }}>설비 종류 선택</h4>
             {([
-              { kind: 'CRAC',       label:'항온항습기 (CRAC)',     w:2,   h:1   },
-              { kind: 'UPS',        label:'UPS 장치',              w:1.5, h:1.5 },
-              { kind: 'PDU',        label:'분전반 (PDU)',          w:0.6, h:1   },
-              { kind: 'CABLE_TRAY', label:'통신배관 — 상단',       cablePath:'overhead',   w:1, h:4 },
-              { kind: 'CABLE_TRAY', label:'통신배관 — 바닥하부',   cablePath:'underfloor', w:1, h:4 },
+              { kind: 'CRAC',             label:'항온항습기 (CRAC)',   w:2,   h:1   },
+              { kind: 'UPS',              label:'UPS 장치',            w:1.5, h:1.5 },
+              { kind: 'PDU',              label:'분전반 (PDU)',        w:0.6, h:1   },
+              { kind: 'CABLE_TRAY',       label:'통신배관 — 상단',     cablePath:'overhead',   w:1, h:4 },
+              { kind: 'CABLE_TRAY',       label:'통신배관 — 바닥하부', cablePath:'underfloor', w:1, h:4 },
+              { kind: 'FIRE_SUPPRESSION', label:'소화설비',    w:1,   h:1   },
+              { kind: 'DESK',             label:'책상',        w:2,   h:1   },
+              { kind: 'WALL_TV',          label:'벽걸이TV',    w:2,   h:0.2 },
             ] as Array<{kind:EquipKind; label:string; w:number; h:number; cablePath?:'overhead'|'underfloor'}>).map((opt, i) => (
               <button key={i} onClick={() => {
                 const pt = (window as any)._pendingEquipPt ?? { x: 2, y: 2 }

@@ -338,24 +338,27 @@ function Scene3D({ onRackDblClick }, ref) {
       const isSel = selType === 'pdu' && selId === p.id
       const geo = new THREE.BoxGeometry(p.w * 0.9, 2.2, p.h * 0.9)
       const mat = new THREE.MeshStandardMaterial({
-        color: isSel ? 0xffe082 : 0xf5a623,
-        emissive: isSel ? 0x7a4a00 : 0,
+        color: isSel ? 0xf5e6c8 : 0xe8d5b0,
+        emissive: isSel ? 0x6b5a3a : 0,
         emissiveIntensity: isSel ? 0.2 : 0,
       })
       const mesh = new THREE.Mesh(geo, mat)
       mesh.position.set(p.x + p.w / 2, 1.1, p.y + p.h / 2)
       mesh.userData = { kind: 'pdu', pduId: p.id }
-      mesh.add(new THREE.LineSegments(new THREE.EdgesGeometry(geo), new THREE.LineBasicMaterial({ color: 0x7a4a00 })))
+      mesh.add(new THREE.LineSegments(new THREE.EdgesGeometry(geo), new THREE.LineBasicMaterial({ color: 0x8a7a60 })))
       mesh.castShadow = true
       dg.add(mesh)
     })
 
     // Special Equips (CRAC, UPS, Cable Tray)
     const EQUIP_3D: Record<string, { color: number; h: number }> = {
-      CRAC:       { color: 0x60a5fa, h: 2.0 },
-      UPS:        { color: 0xfde047, h: 1.8 },
-      CABLE_TRAY: { color: 0x6ee7b7, h: 0.12 },
-      PDU:        { color: 0xf97316, h: 2.2 },
+      CRAC:             { color: 0x60a5fa, h: 2.0 },
+      UPS:              { color: 0xfde047, h: 1.8 },
+      CABLE_TRAY:       { color: 0x6ee7b7, h: 0.12 },
+      PDU:              { color: 0xe8d5b0, h: 2.2 },
+      FIRE_SUPPRESSION: { color: 0xfca5a5, h: 1.2 },
+      DESK:             { color: 0xfef08a, h: 0.75 },
+      WALL_TV:          { color: 0x1e1e2e, h: 1.2 },
     }
     ;(equips ?? []).forEach(eq => {
       const cfg = EQUIP_3D[eq.kind] ?? { color: 0x888888, h: 1.0 }

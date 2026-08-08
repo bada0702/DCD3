@@ -4,7 +4,7 @@ import type { RackType, DoorType } from '@/types'
 
 const DOOR_TYPES: DoorType[] = ['유리문', '철문', '나무문']
 
-const EQUIP_LABEL: Record<string, string> = { CRAC:'항온항습기', UPS:'UPS', CABLE_TRAY:'통신배관' }
+const EQUIP_LABEL: Record<string, string> = { CRAC:'항온항습기', UPS:'UPS', CABLE_TRAY:'통신배관', PDU:'분전반', FIRE_SUPPRESSION:'소화설비', DESK:'책상', WALL_TV:'벽걸이TV' }
 
 const RACK_TYPES: RackType[] = ['서버랙', '네트워크랙', '통신랙', '오픈랙']
 const RACK_U_OPTIONS = [12, 18, 24, 27, 30, 36, 40, 42, 44, 45, 46, 47, 48, 52]

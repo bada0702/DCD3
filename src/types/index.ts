@@ -81,7 +81,7 @@ export interface Asset {
 }
 
 // ── Special equipment (floor-standing) ───────────────────────
-export type EquipKind = 'CRAC' | 'UPS' | 'CABLE_TRAY' | 'PDU'
+export type EquipKind = 'CRAC' | 'UPS' | 'CABLE_TRAY' | 'PDU' | 'FIRE_SUPPRESSION' | 'DESK' | 'WALL_TV'
 
 export interface FloorEquip {
   id: string

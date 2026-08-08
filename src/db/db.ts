@@ -32,10 +32,11 @@ export class DCD3Database extends Dexie {
 
 export const db = new DCD3Database()
 
-// ── JSON export / import (프로젝트 전용, assets 포함) ─────────
+// ── JSON export / import (평면도 + 라이브러리 + 자산 통합) ───
 export async function exportToJson(projectId: string): Promise<string> {
   const project = await db.projects.get(projectId)
-  return JSON.stringify({ version: 3, project }, null, 2)
+  const deviceLibrary = await db.deviceLibrary.toArray()
+  return JSON.stringify({ version: 4, project, deviceLibrary }, null, 2)
 }
 
 export async function importFromJson(json: string): Promise<FloorProject | null> {
@@ -58,12 +59,13 @@ export async function importFromJson(json: string): Promise<FloorProject | null>
       updatedAt: new Date().toISOString(),
     }
   } else if (data.version === 2 && data.project) {
-    // v2: assets were separate; merge into project
     project = { equips: [], assets: data.assets || [], ...data.project } as FloorProject
-  } else if (data.version === 3 && data.project) {
+  } else if ((data.version === 3 || data.version === 4) && data.project) {
     project = { equips: [], assets: [], ...data.project } as FloorProject
   }
   if (project) await db.projects.put(project)
+  // 라이브러리 복원 (v4)
+  if (data.deviceLibrary?.length) await db.deviceLibrary.bulkPut(data.deviceLibrary)
   return project
 }
 

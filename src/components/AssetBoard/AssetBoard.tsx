@@ -1,6 +1,7 @@
 import { useState, useMemo } from 'react'
 import { useAssetStore } from '@/store/assetStore'
 import { useProjectStore } from '@/store/projectStore'
+import { exportAssetsToCSV, importAssetsFromCSV } from '@/db/db'
 import type { Asset, AssetStatus } from '@/types'
 import { AssetEditModal } from './AssetEditModal'
 
@@ -105,6 +106,31 @@ export function AssetBoard() {
           </button>
         )}
         <span style={{ fontSize:11, opacity:.5, marginLeft:'auto' }}>{rows.length}건</span>
+        <button onClick={() => {
+          const project = useProjectStore.getState().project
+          if (!project) return
+          const csv = exportAssetsToCSV(project.assets ?? [])
+          const a = document.createElement('a')
+          a.href = URL.createObjectURL(new Blob(['\uFEFF' + csv], { type: 'text/csv;charset=utf-8' }))
+          a.download = (project.name || 'assets') + '_자산목록.csv'
+          a.click()
+        }} style={{ padding:'5px 10px', border:'1px solid #d1d5db', borderRadius:4, fontSize:12, cursor:'pointer', background:'#fff' }}>
+          CSV 내보내기
+        </button>
+        <button onClick={() => {
+          const input = document.createElement('input')
+          input.type = 'file'; input.accept = '.csv'
+          input.onchange = async () => {
+            const file = input.files?.[0]; if (!file) return
+            const text = await file.text()
+            const imported = importAssetsFromCSV(text)
+            imported.forEach(a => useProjectStore.getState().addAsset(a))
+            await useProjectStore.getState().saveProject()
+          }
+          input.click()
+        }} style={{ padding:'5px 10px', border:'1px solid #d1d5db', borderRadius:4, fontSize:12, cursor:'pointer', background:'#fff' }}>
+          CSV 가져오기
+        </button>
         <button onClick={() => setAddOpen(true)}
           style={{ padding:'5px 14px', background:'#2563eb', color:'#fff', border:'none', borderRadius:4, fontSize:12, cursor:'pointer' }}>
           + 자산 추가

@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { useProjectStore } from '@/store/projectStore'
 import { useAssetStore } from '@/store/assetStore'
-import { db, seedDeviceLibrary, exportToJson, importFromJson, exportAssetsToCSV, importAssetsFromCSV } from '@/db/db'
+import { db, seedDeviceLibrary, exportToJson, importFromJson } from '@/db/db'
 import { Scene3D } from '@/components/Editor3D/Scene3D'
 import { Editor2D } from '@/components/Editor2D/Editor2D'
 import { AssetBoard } from '@/components/AssetBoard/AssetBoard'
@@ -60,32 +60,18 @@ export default function App() {
     })
   }, [])
 
-  // ── 자산목록 CSV export ──────────────────────────────────────
-  const handleExportAssets = () => {
+  // ── JSON 내보내기 (평면도+라이브러리+자산 통합) ──────────────
+  const handleExportJson = async () => {
     if (!project) return
-    const csv = exportAssetsToCSV(project.assets ?? [])
+    await saveProject()
+    const json = await exportToJson(project.id)
     const a = document.createElement('a')
-    a.href = URL.createObjectURL(new Blob(['\uFEFF' + csv], { type: 'text/csv;charset=utf-8' }))
-    a.download = (project.name || 'dc') + '_assets.csv'
+    a.href = URL.createObjectURL(new Blob([json], { type: 'application/json' }))
+    a.download = (project.name || 'dc') + '_full.json'
     a.click()
   }
 
-  // ── 자산목록 CSV import ──────────────────────────────────────
-  const handleImportAssets = () => {
-    if (!project) return
-    const input = document.createElement('input')
-    input.type = 'file'; input.accept = '.csv'
-    input.onchange = async () => {
-      const file = input.files?.[0]; if (!file) return
-      const text = await file.text()
-      const imported = importAssetsFromCSV(text)
-      imported.forEach(a => useProjectStore.getState().addAsset(a))
-      await useProjectStore.getState().saveProject()
-    }
-    input.click()
-  }
-
-  // ── JSON import (프로젝트 열기) ──────────────────────────────
+  // ── JSON 가져오기 ────────────────────────────────────────────
   const handleImport = () => {
     const input = document.createElement('input')
     input.type = 'file'; input.accept = '.json'
@@ -200,11 +186,11 @@ export default function App() {
                   다른 이름으로 저장… <span className="dd-key">Ctrl+Shift+S</span>
                 </div>
                 <hr className="dd-sep" />
-                <div className="dd-item" onClick={() => { handleExportAssets(); setFileMenuOpen(false) }}>
-                  자산목록 CSV 내보내기
+                <div className="dd-item" onClick={() => { handleExportJson(); setFileMenuOpen(false) }}>
+                  JSON 내보내기 (전체 백업)
                 </div>
-                <div className="dd-item" onClick={() => { handleImportAssets(); setFileMenuOpen(false) }}>
-                  자산목록 CSV 가져오기…
+                <div className="dd-item" onClick={() => { handleImport(); setFileMenuOpen(false) }}>
+                  JSON 가져오기…
                 </div>
               </div>
             </>

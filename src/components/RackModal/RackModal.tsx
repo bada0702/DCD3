@@ -54,10 +54,10 @@ export function RackModal() {
   }
 
   function tryInstallAsset(asset: Asset, forced?: number) {
-    const uH = asset.uHeight ?? 1
-    const depth = asset.depth ?? 500
-    const weight = asset.weight ?? 0
-    const power = asset.power ?? 0
+    const uH = Math.max(1, Number(asset.uHeight) || 1)
+    const depth = Number(asset.depth) || 500
+    const weight = Number(asset.weight) || 0
+    const power = Number(asset.power) || 0
     if (depth > rack!.depth) { setError(`❌ 깊이 부족: Rack ${rack!.depth}mm / 장비 ${depth}mm`); return }
     let uStart = forced ?? null
     if (uStart != null) {
@@ -182,7 +182,7 @@ export function RackModal() {
               // 연결된 자산 정보 + 라이브러리 fallback
               const linkedAsset = assets.find(a => a.deviceId === d.id)
               const specImage = specs.find(s => s.model === d.model && s.manufacturer === d.manufacturer)?.frontImageUrl
-              const frontImg = linkedAsset?.frontImageUrl ?? d.frontImageUrl ?? specImage
+              const frontImg = specImage ?? linkedAsset?.frontImageUrl ?? d.frontImageUrl
               return (
                 <div key={d.id} draggable
                   onDragStart={e => { setDragDeviceId(d.id); e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', JSON.stringify({ _move: true, deviceId: d.id, uHeight: d.uHeight })) }}

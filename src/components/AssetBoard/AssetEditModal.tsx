@@ -75,10 +75,18 @@ export function AssetEditModal({ initial, presetSpec, onClose }: {
 
   const save = async () => {
     if (!form.assetNumber || !form.model) return alert('자산번호와 모델명을 입력하세요.')
+    const numericForm = {
+      ...form,
+      uHeight: form.uHeight !== undefined && form.uHeight !== '' ? Number(form.uHeight) || 1 : undefined,
+      depth:   form.depth   !== undefined && form.depth   !== '' ? Number(form.depth)   || undefined : undefined,
+      weight:  form.weight  !== undefined && form.weight  !== '' ? Number(form.weight)  || undefined : undefined,
+      power:   form.power   !== undefined && form.power   !== '' ? Number(form.power)   || undefined : undefined,
+      ports:   form.ports   !== undefined && form.ports   !== '' ? Number(form.ports)   || undefined : undefined,
+    }
     if (initial) {
-      await updateAsset(initial.id, form as Partial<Asset>)
+      await updateAsset(initial.id, numericForm as Partial<Asset>)
     } else {
-      await addAsset({ ...form, deviceId: form.deviceId ?? null } as Omit<Asset,'id'>)
+      await addAsset({ ...numericForm, deviceId: numericForm.deviceId ?? null } as Omit<Asset,'id'>)
     }
     onClose()
   }

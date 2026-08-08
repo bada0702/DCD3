@@ -356,18 +356,24 @@ function Scene3D({ onRackDblClick }, ref) {
       UPS:              { color: 0xfde047, h: 1.8 },
       CABLE_TRAY:       { color: 0x6ee7b7, h: 0.12 },
       PDU:              { color: 0xe8d5b0, h: 2.2 },
-      FIRE_SUPPRESSION: { color: 0xfca5a5, h: 1.2 },
-      DESK:             { color: 0xfef08a, h: 0.75 },
-      WALL_TV:          { color: 0x1e1e2e, h: 1.2 },
+      FIRE_SUPPRESSION: { color: 0xfca5a5, h: 1.2, yOffset: 0 },
+      DESK:             { color: 0xfef08a, h: 0.75, yOffset: 0 },
+      WALL_TV:          { color: 0x1e1e2e, h: 0.9, depth: 0.15, yOffset: 1.2 },
     }
     ;(equips ?? []).forEach(eq => {
-      const cfg = EQUIP_3D[eq.kind] ?? { color: 0x888888, h: 1.0 }
+      const cfg = EQUIP_3D[eq.kind] ?? { color: 0x888888, h: 1.0, yOffset: 0 }
       const isCable = eq.kind === 'CABLE_TRAY'
-      const yBase = isCable ? (eq.cablePath === 'underfloor' ? -0.727 : 3.2) : 0
-      const geo = new THREE.BoxGeometry(eq.w * 0.9, cfg.h, eq.h * 0.9)
+      const isWallTV = eq.kind === 'WALL_TV'
+      const yOffset = (cfg as any).yOffset ?? 0
+      const yBase = isCable ? (eq.cablePath === 'underfloor' ? -0.727 : 3.2) : yOffset
+      // WALL_TV: 가로(eq.w) × 세로높이(cfg.h) × 얇은깊이(cfg.depth)
+      const geoW = eq.w * 0.9
+      const geoH = cfg.h
+      const geoD = isWallTV ? (cfg as any).depth : eq.h * 0.9
+      const geo = new THREE.BoxGeometry(geoW, geoH, geoD)
       const mat = new THREE.MeshStandardMaterial({ color: cfg.color, transparent: isCable, opacity: isCable ? 0.6 : 1 })
       const mesh = new THREE.Mesh(geo, mat)
-      mesh.position.set(eq.x + eq.w / 2, yBase + cfg.h / 2, eq.y + eq.h / 2)
+      mesh.position.set(eq.x + eq.w / 2, yBase + geoH / 2, eq.y + (isWallTV ? (cfg as any).depth / 2 : eq.h / 2))
       if (eq.rotation) mesh.rotation.y = -eq.rotation * Math.PI / 180
       mesh.castShadow = !isCable
       mesh.add(new THREE.LineSegments(new THREE.EdgesGeometry(geo), new THREE.LineBasicMaterial({ color: 0x374151 })))

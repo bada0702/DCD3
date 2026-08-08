@@ -121,6 +121,47 @@ export function importAssetsFromCSV(csv: string): Omit<import('@/types').Asset, 
   })
 }
 
+// ── 장비 라이브러리 CSV export / import ──────────────────────
+const LIB_HEADERS = ['id','category','manufacturer','model','u','depth','weight','power','ports']
+
+export function exportLibraryToCSV(specs: (import('@/types').DeviceSpec & { id: string })[]): string {
+  const escape = (v: unknown) => {
+    const s = String(v ?? '')
+    return s.includes(',') || s.includes('"') ? `"${s.replace(/"/g, '""')}"` : s
+  }
+  return [
+    LIB_HEADERS.join(','),
+    ...specs.map(s => LIB_HEADERS.map(h => escape(s[h as keyof typeof s])).join(','))
+  ].join('\r\n')
+}
+
+export async function importLibraryFromCSV(csv: string): Promise<number> {
+  const lines = csv.split(/\r?\n/).filter(l => l.trim())
+  if (lines.length < 2) return 0
+  const headers = lines[0].split(',').map(h => h.trim().replace(/^"|"$/g, ''))
+  const specs = lines.slice(1).map(line => {
+    const vals = line.match(/("(?:[^"]|"")*"|[^,]*)/g)?.map(v =>
+      v.startsWith('"') ? v.slice(1, -1).replace(/""/g, '"') : v
+    ) ?? []
+    const obj: Record<string, string> = {}
+    headers.forEach((h, i) => { obj[h] = vals[i] ?? '' })
+    return {
+      id: obj.id || 'spec-' + Date.now().toString(36) + Math.random().toString(36).slice(2,5),
+      category: (obj.category as any) || 'Server',
+      manufacturer: obj.manufacturer || '',
+      model: obj.model || '',
+      u: Number(obj.u) || 1,
+      depth: Number(obj.depth) || 500,
+      weight: Number(obj.weight) || 10,
+      power: Number(obj.power) || 300,
+      ports: Number(obj.ports) || 0,
+      frontImageUrl: '',
+    }
+  }).filter(s => s.manufacturer && s.model)
+  if (specs.length) await db.deviceLibrary.bulkPut(specs)
+  return specs.length
+}
+
 // ── Seed default device library ───────────────────────────────
 export async function seedDeviceLibrary(): Promise<void> {
   const count = await db.deviceLibrary.count()

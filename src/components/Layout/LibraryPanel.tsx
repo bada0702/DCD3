@@ -1,5 +1,5 @@
 import { useState, useRef } from 'react'
-import { db } from '@/db/db'
+import { db, exportLibraryToCSV, importLibraryFromCSV } from '@/db/db'
 import type { DeviceImage } from '@/db/db'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { CAT_LIGHT } from '@/lib/utils'
@@ -92,6 +92,48 @@ export function LibraryPanel() {
 
       {tab === 'list' && (
         <div style={{ flex: 1, display: 'flex', flexDirection: 'column', minHeight: 0 }}>
+          <div style={{ padding: '6px 10px', display: 'flex', gap: 4, borderBottom: '1px solid #f3f4f6', flexWrap: 'wrap' }}>
+            <button onClick={async () => {
+              const specs = await db.deviceLibrary.toArray()
+              const json = JSON.stringify({ version: 1, specs }, null, 2)
+              const a = document.createElement('a')
+              a.href = URL.createObjectURL(new Blob([json], { type: 'application/json' }))
+              a.download = 'device_library.json'
+              a.click()
+            }} style={{ flex: 1, padding: '4px 6px', fontSize: 11, border: '1px solid #d1d5db', borderRadius: 4, cursor: 'pointer', background: '#f9fafb', color: '#374151' }}>
+              JSON 내보내기 (이미지 포함)
+            </button>
+            <button onClick={() => {
+              const input = document.createElement('input')
+              input.type = 'file'; input.accept = '.json,.csv'
+              input.onchange = async () => {
+                const file = input.files?.[0]; if (!file) return
+                const text = await file.text()
+                if (file.name.endsWith('.json')) {
+                  const data = JSON.parse(text)
+                  const specs = data.specs ?? []
+                  if (specs.length) await db.deviceLibrary.bulkPut(specs)
+                  alert(`${specs.length}개 장비를 가져왔습니다.`)
+                } else {
+                  const count = await importLibraryFromCSV(text)
+                  alert(`${count}개 장비를 가져왔습니다. (이미지 제외)`)
+                }
+              }
+              input.click()
+            }} style={{ flex: 1, padding: '4px 6px', fontSize: 11, border: '1px solid #d1d5db', borderRadius: 4, cursor: 'pointer', background: '#f9fafb', color: '#374151' }}>
+              JSON/CSV 가져오기
+            </button>
+            <button onClick={async () => {
+              const specs = await db.deviceLibrary.toArray()
+              const csv = exportLibraryToCSV(specs)
+              const a = document.createElement('a')
+              a.href = URL.createObjectURL(new Blob(['\uFEFF' + csv], { type: 'text/csv;charset=utf-8' }))
+              a.download = 'device_library.csv'
+              a.click()
+            }} style={{ flex: 1, padding: '4px 6px', fontSize: 11, border: '1px solid #d1d5db', borderRadius: 4, cursor: 'pointer', background: '#f9fafb', color: '#6b7280' }}>
+              CSV 내보내기 (이미지 미포함)
+            </button>
+          </div>
           <div style={{ padding: '8px 10px', display: 'flex', gap: 4, flexWrap: 'wrap', borderBottom: '1px solid #f3f4f6' }}>
             <input value={search} onChange={e => setSearch(e.target.value)} placeholder="검색…"
               style={{ width: '100%', padding: '4px 8px', fontSize: 12, border: '1px solid #d1d5db', borderRadius: 4, marginBottom: 4 }}/>

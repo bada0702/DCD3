@@ -24,6 +24,32 @@ export default function App() {
   const [openModal, setOpenModal] = useState(false)
   const [renamingName, setRenamingName] = useState<string | null>(null)
   const scene3DRef = useRef<{ capture: (t: 'png' | 'jpg') => void; exportGltf: () => void } | null>(null)
+  const svg2DRef = useRef<SVGSVGElement | null>(null)
+
+  const capture2D = (type: 'png' | 'jpg') => {
+    const svg = svg2DRef.current
+    if (!svg) return
+    const xml = new XMLSerializer().serializeToString(svg)
+    const blob = new Blob([xml], { type: 'image/svg+xml;charset=utf-8' })
+    const url = URL.createObjectURL(blob)
+    const img = new Image()
+    img.onload = () => {
+      const canvas = document.createElement('canvas')
+      canvas.width = svg.clientWidth || svg.viewBox.baseVal.width
+      canvas.height = svg.clientHeight || svg.viewBox.baseVal.height
+      const ctx = canvas.getContext('2d')!
+      ctx.fillStyle = '#ffffff'
+      ctx.fillRect(0, 0, canvas.width, canvas.height)
+      ctx.drawImage(img, 0, 0)
+      URL.revokeObjectURL(url)
+      const mime = type === 'jpg' ? 'image/jpeg' : 'image/png'
+      const a = document.createElement('a')
+      a.download = `floorplan.${type}`
+      a.href = canvas.toDataURL(mime, 0.92)
+      a.click()
+    }
+    img.src = url
+  }
   const fileHandleRef = useRef<FileSystemFileHandle | null>(null)
 
   useEffect(() => {
@@ -172,6 +198,22 @@ export default function App() {
           )}
         </div>
 
+        {/* 2D Save menu */}
+        {show2D && (
+          <div style={{ position: 'relative' }}>
+            <button className="menu-btn" onClick={() => setSaveMenuOpen(s => !s)}>2D 저장</button>
+            {saveMenuOpen && (
+              <>
+                <div style={{ position: 'fixed', inset: 0, zIndex: 999 }} onClick={() => setSaveMenuOpen(false)} />
+                <div className="dropdown" style={{ zIndex: 1000 }}>
+                  <div className="dd-item" onClick={() => { capture2D('png'); setSaveMenuOpen(false) }}>PNG로 저장</div>
+                  <div className="dd-item" onClick={() => { capture2D('jpg'); setSaveMenuOpen(false) }}>JPG로 저장</div>
+                </div>
+              </>
+            )}
+          </div>
+        )}
+
         {/* 3D Save menu */}
         {show3D && (
           <div style={{ position: 'relative' }}>
@@ -237,7 +279,7 @@ export default function App() {
 
           {/* Center: main view */}
           <div className="panel-center">
-            {show2D && project && <Editor2D />}
+            {show2D && project && <Editor2D ref={svg2DRef} />}
             {show3D && project && (
               <Scene3D
                 ref={scene3DRef}

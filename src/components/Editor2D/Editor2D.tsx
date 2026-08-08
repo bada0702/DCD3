@@ -1,4 +1,4 @@
-import { useRef, useState, useCallback, useEffect } from 'react'
+import { useRef, useState, useCallback, useEffect, forwardRef, useImperativeHandle } from 'react'
 import { useProjectStore } from '@/store/projectStore'
 import { TILE, TILE_MM, clamp, snap, snapHalf, calcCap, CAT_COLOR } from '@/lib/utils'
 import type { EditTool, SelectType, Wall, Rack, Pdu, EquipKind } from '@/types'
@@ -17,7 +17,7 @@ const EQUIP_LABEL: Record<EquipKind, string> = {
   CRAC: '항온항습기', UPS: 'UPS', CABLE_TRAY: '통신배관', PDU: '분전반'
 }
 
-export function Editor2D() {
+export const Editor2D = forwardRef<SVGSVGElement>(function Editor2D(_, ref) {
   const {
     project, editTool, selection,
     setTool, select,
@@ -32,12 +32,14 @@ export function Editor2D() {
   } = useProjectStore()
 
   const svgRef = useRef<SVGSVGElement>(null)
+  useImperativeHandle(ref, () => svgRef.current!, [])
 
   // Drag state refs (not state to avoid re-renders)
   const rackDrag = useRef<{ id: string; moved: boolean; startX: number; startY: number; ox: number; oy: number } | null>(null)
   const wallEndDrag = useRef<{ wallId: string; end: '1' | '2' } | null>(null)
   const wallDraft = useRef<{ x: number; y: number } | null>(null)
-  const doorResizeDrag = useRef<{ doorId: string; end: 'left' | 'right'; startX: number; startX0: number; startW0: number } | null>(null)
+  const doorResizeDrag = useRef<{ doorId: string; end: 'left' | 'right'; startX: number; startY: number; startX0: number; startY0: number; startW0: number; rotation: number } | null>(null)
+  const doorDrag = useRef<{ id: string; moved: boolean; startX: number; startY: number; ox: number; oy: number } | null>(null)
   const colResizeDrag = useRef<{ colId: string; startX: number; startY: number; size0: number } | null>(null)
   const colDrag = useRef<{ id: string; startX: number; startY: number; ox: number; oy: number } | null>(null)
   const equipDrag = useRef<{ id: string; moved: boolean; startX: number; startY: number; ox: number; oy: number } | null>(null)
@@ -104,14 +106,27 @@ export function Editor2D() {
       else updateWall(wallId, { x2: gx, y2: gy })
       return
     }
+    if (doorDrag.current) {
+      const { id, startX, startY, ox, oy } = doorDrag.current
+      doorDrag.current.moved = true
+      const dx = (e.clientX - startX) / TILE, dy = (e.clientY - startY) / TILE
+      updateDoor(id, { x: Math.max(0, ox + dx), y: Math.max(0, oy + dy) })
+      return
+    }
     if (doorResizeDrag.current) {
-      const { doorId, end, startX, startX0, startW0 } = doorResizeDrag.current
-      const dx = (e.clientX - startX) / TILE
+      const { doorId, end, startX, startY, startX0, startY0, startW0, rotation } = doorResizeDrag.current
+      const rad = (rotation * Math.PI) / 180
+      const rawDx = (e.clientX - startX) / TILE
+      const rawDy = (e.clientY - startY) / TILE
+      // 문 방향으로 투영
+      const delta = rawDx * Math.cos(rad) + rawDy * Math.sin(rad)
       if (end === 'left') {
-        const nw = Math.max(0.5, startW0 - dx)
-        updateDoor(doorId, { x: startX0 + startW0 - nw, w: nw })
+        const nw = Math.max(0.5, startW0 - delta)
+        const shiftX = (startW0 - nw) * Math.cos(rad)
+        const shiftY = (startW0 - nw) * Math.sin(rad)
+        updateDoor(doorId, { x: startX0 + shiftX, y: startY0 + shiftY, w: nw })
       } else {
-        updateDoor(doorId, { w: Math.max(0.5, startW0 + dx) })
+        updateDoor(doorId, { w: Math.max(0.5, startW0 + delta) })
       }
       return
     }
@@ -184,6 +199,7 @@ export function Editor2D() {
 
   function onSvgMouseUp() {
     wallEndDrag.current = null
+    doorDrag.current = null
     doorResizeDrag.current = null
     colResizeDrag.current = null
     colDrag.current = null
@@ -387,14 +403,15 @@ export function Editor2D() {
             return (
               <g key={d.id} transform={`rotate(${rot},${cx},${cy})`}>
                 <rect x={d.x * TILE} y={d.y * TILE} width={d.w * TILE} height={Math.max(d.h * TILE, 6)}
-                  fill="#dbeafe" stroke={d.isSel ? '#2563eb' : '#3b82f6'} strokeWidth={d.isSel ? 2.5 : 1.5} cursor="pointer"
-                  onClick={e => { e.stopPropagation(); select('door', d.id) }}/>
+                  fill="#dbeafe" stroke={d.isSel ? '#2563eb' : '#3b82f6'} strokeWidth={d.isSel ? 2.5 : 1.5} cursor="grab"
+                  onClick={e => { e.stopPropagation(); select('door', d.id) }}
+                  onMouseDown={e => { e.stopPropagation(); if (!editTool) { const door = doors.find(x => x.id === d.id)!; doorDrag.current = { id: d.id, moved: false, startX: e.clientX, startY: e.clientY, ox: door.x, oy: door.y } } }}/>
                 {/* 문 호 표시 */}
                 <path d={`M ${d.x * TILE} ${(d.y + d.h / 2) * TILE} A ${d.w * TILE} ${d.w * TILE} 0 0 1 ${(d.x + d.w) * TILE} ${(d.y + d.h / 2) * TILE}`}
                   fill="none" stroke={d.isSel ? '#2563eb' : '#93c5fd'} strokeWidth={1} strokeDasharray="3 2"/>
                 {d.handles.map((h, i) => (
-                  <circle key={i} cx={h.cx} cy={h.cy} r={7} fill="#2563eb" stroke="#fff" strokeWidth={2} style={{ cursor: 'ew-resize' }}
-                    onMouseDown={e => { e.stopPropagation(); const door = doors.find(x => x.id === d.id)!; doorResizeDrag.current = { doorId: d.id, end: h.end, startX: e.clientX, startX0: door.x, startW0: door.w } }}/>
+                  <circle key={i} cx={h.cx} cy={h.cy} r={7} fill="#2563eb" stroke="#fff" strokeWidth={2} style={{ cursor: rot % 180 === 90 ? 'ns-resize' : 'ew-resize' }}
+                    onMouseDown={e => { e.stopPropagation(); const door = doors.find(x => x.id === d.id)!; doorResizeDrag.current = { doorId: d.id, end: h.end, startX: e.clientX, startY: e.clientY, startX0: door.x, startY0: door.y, startW0: door.w, rotation: rot } }}/>
                 ))}
               </g>
             )
@@ -501,4 +518,4 @@ export function Editor2D() {
       )}
     </div>
   )
-}
+})

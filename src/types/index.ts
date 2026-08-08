@@ -66,6 +66,9 @@ export interface Asset {
   department: string
   owner: string
   notes?: string
+  serverName?: string
+  hostname?: string
+  ip?: string
   // 랙 장착에 필요한 스펙 (DeviceSpec에서 복사)
   category?: DeviceCategory
   uHeight?: number

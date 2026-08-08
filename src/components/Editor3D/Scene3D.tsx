@@ -40,6 +40,7 @@ function Scene3D({ onRackDblClick }, ref) {
     controls: OrbitControls
     dg: THREE.Group
     raf: number
+    hitMeshes: THREE.Mesh[]
   } | null>(null)
 
   const project = useProjectStore(s => s.project)
@@ -117,13 +118,16 @@ function Scene3D({ onRackDblClick }, ref) {
     const raycaster = new THREE.Raycaster()
     const mouse = new THREE.Vector2()
     const pick = (e: MouseEvent) => {
-      const rect = renderer.domElement.getBoundingClientRect()
-      mouse.x = ((e.clientX - rect.left) / rect.width) * 2 - 1
-      mouse.y = -((e.clientY - rect.top) / rect.height) * 2 + 1
+      const el = renderer.domElement
+      mouse.x = (e.offsetX / el.clientWidth) * 2 - 1
+      mouse.y = -(e.offsetY / el.clientHeight) * 2 + 1
       raycaster.setFromCamera(mouse, camera)
-      const hits = raycaster.intersectObjects(dg.children, true)
+      // 랙 hitMesh만 대상으로 raycasting (정확도 보장)
+      const hm = threeRef.current?.hitMeshes ?? []
+      const hits = hm.length
+        ? raycaster.intersectObjects(hm)
+        : raycaster.intersectObjects(dg.children, true)
       if (!hits.length) return null
-      // 히트된 모든 객체 중 rack kind를 가진 첫 번째 반환
       for (const hit of hits) {
         let obj: THREE.Object3D | null = hit.object
         while (obj) {
@@ -152,7 +156,7 @@ function Scene3D({ onRackDblClick }, ref) {
       }
     })
 
-    threeRef.current = { renderer, scene, camera, controls, dg, raf }
+    threeRef.current = { renderer, scene, camera, controls, dg, raf, hitMeshes: [] }
 
     return () => {
       cancelAnimationFrame(raf)
@@ -169,6 +173,7 @@ function Scene3D({ onRackDblClick }, ref) {
     if (!t || !project) return
 
     const { dg } = t
+    t.hitMeshes = []
     // dispose old
     dg.children.slice().forEach(c => {
       c.traverse(o => {
@@ -412,6 +417,7 @@ function Scene3D({ onRackDblClick }, ref) {
       const hitMesh = new THREE.Mesh(hitGeo, new THREE.MeshBasicMaterial({ transparent: true, opacity: 0, depthWrite: false }))
       hitMesh.userData = { kind: 'rack', rackId: rack.id }
       frameGroup.add(hitMesh)
+      t.hitMeshes.push(hitMesh)
 
       // 랙 이름 스프라이트 (항상 카메라를 향함)
       const labelCanvas = document.createElement('canvas')

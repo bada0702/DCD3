@@ -29,7 +29,10 @@ export function AssetBoard() {
       if (q && !a.assetNumber.toLowerCase().includes(q) &&
           !a.model.toLowerCase().includes(q) &&
           !a.serial.toLowerCase().includes(q) &&
-          !(a.owner ?? '').toLowerCase().includes(q)) return false
+          !(a.owner ?? '').toLowerCase().includes(q) &&
+          !(a.serverName ?? '').toLowerCase().includes(q) &&
+          !(a.hostname ?? '').toLowerCase().includes(q) &&
+          !(a.ip ?? '').toLowerCase().includes(q)) return false
       if (filters.length) {
         const ok = filters.some(f => ['운영','점검','미사용','폐기'].includes(f))
           ? filters.includes(a.status) : true
@@ -80,7 +83,7 @@ export function AssetBoard() {
       <div style={{ padding:'8px 12px', borderBottom:'1px solid #e5e7eb', display:'flex', gap:8, alignItems:'center', flexWrap:'wrap', background:'#fff' }}>
         <input
           value={search} onChange={e => { setSearch(e.target.value); setPage(1) }}
-          placeholder="자산번호/모델/시리얼/담당자 검색"
+          placeholder="자산번호/모델/시리얼/서버명/호스트명/IP 검색"
           style={{ padding:'5px 10px', border:'1px solid #d1d5db', borderRadius:4, fontSize:12, width:220 }}
         />
         <div style={{ display:'flex', gap:4, flexWrap:'wrap' }}>
@@ -116,7 +119,7 @@ export function AssetBoard() {
               <th style={thS}>
                 <input type="checkbox" checked={allChecked} onChange={toggleAll}/>
               </th>
-              {['NO','자산번호','모델','제조사','카테고리','Rack','U위치','전력(W)','포트','상태','부서','담당자','구매일','보증'].map(h => (
+              {['NO','자산번호','모델','제조사','카테고리','서버명','호스트명','IP','Rack','U위치','전력(W)','포트','상태','부서','담당자','구매일','보증'].map(h => (
                 <th key={h} style={thS}>{h}</th>
               ))}
             </tr>
@@ -144,6 +147,9 @@ export function AssetBoard() {
                     </span>
                   )}
                 </td>
+                <td style={{ ...tdS, color:'#374151' }}>{row.serverName ?? '-'}</td>
+                <td style={{ ...tdS, color:'#374151' }}>{row.hostname ?? '-'}</td>
+                <td style={{ ...tdS, fontFamily:'monospace', fontSize:11 }}>{row.ip ?? '-'}</td>
                 <td style={{ ...tdS, fontSize:11 }}>{row.rack?.name ?? '-'}</td>
                 <td style={{ ...tdS, fontSize:11 }}>{row.dev ? `U${row.dev.uStart}~U${row.dev.uStart+row.dev.uHeight-1}` : '-'}</td>
                 <td style={{ ...tdS, textAlign:'right' }}>{row.dev?.power ?? row.power ?? '-'}</td>

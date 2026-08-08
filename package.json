@@ -7,7 +7,7 @@
     "dev": "vite",
     "build": "tsc && vite build",
     "electron:dev": "concurrently -k \"vite\" \"wait-on http://localhost:5173 && electron .\"",
-    "electron:build": "tsc && vite build && node -e \"require('fs').mkdirSync('dist-electron',{recursive:true});require('fs').copyFileSync('electron/main.js','dist-electron/main.js')\" && electron-builder",
+    "electron:build": "tsc && vite build && node -e \"require('fs').mkdirSync('dist-electron',{recursive:true});require('fs').copyFileSync('electron/main.js','dist-electron/main.js')\" && node electron/package-win.js",
     "preview": "vite preview"
   },
   "dependencies": {
@@ -39,6 +39,7 @@
   "build": {
     "appId": "com.dcd3.app",
     "productName": "DataCenter Designer 3D",
+    "forceCodeSigning": false,
     "directories": {
       "output": "out"
     },

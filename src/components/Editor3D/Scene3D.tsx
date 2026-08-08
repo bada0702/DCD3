@@ -205,6 +205,11 @@ function Scene3D({ onRackDblClick }, ref) {
     // Walls — 문 위치는 개구부로 분할
     const wallMat = new THREE.MeshStandardMaterial({ color: 0xb0b0b0, roughness: 0.85 })
     const doorFrameMat = new THREE.MeshStandardMaterial({ color: 0x888888, roughness: 0.7 })
+    const getDoorMat = (doorType?: string) => {
+      if (doorType === '철문') return new THREE.MeshStandardMaterial({ color: 0x9ca3af, roughness: 0.4, metalness: 0.8 })
+      if (doorType === '나무문') return new THREE.MeshStandardMaterial({ color: 0x92400e, roughness: 0.9, metalness: 0.0 })
+      return new THREE.MeshStandardMaterial({ color: 0x8ab4c8, transparent: true, opacity: 0.45, roughness: 0.1, metalness: 0.2 })
+    }
     const WALL_H = 3.2, DOOR_H = 2.4, WALL_T = 0.12
 
     walls.forEach(w => {
@@ -274,9 +279,13 @@ function Scene3D({ onRackDblClick }, ref) {
             lintel.rotation.y = angle
             dg.add(lintel)
 
-            // 문짝 (반투명 유리 느낌)
-            const doorMat = new THREE.MeshStandardMaterial({ color: 0x8ab4c8, transparent: true, opacity: 0.45, roughness: 0.1, metalness: 0.2 })
-            const doorPanel = new THREE.Mesh(new THREE.BoxGeometry(segLen - 0.05, DOOR_H - 0.05, 0.04), doorMat)
+            // 이 위치에 해당하는 문 찾아서 종류 결정
+            const matchedDoor = wallDoors.find((d: Door) => {
+              const dt = ((d.x + d.w / 2 - w.x1) * (w.x2 - w.x1) + (d.y + d.h / 2 - w.y1) * (w.y2 - w.y1)) / (len * len)
+              const nmx = w.x1 + dt * (w.x2 - w.x1), nmz = w.y1 + dt * (w.y2 - w.y1)
+              return Math.hypot(nmx - mx, nmz - mz) < segLen / 2 + 0.1
+            })
+            const doorPanel = new THREE.Mesh(new THREE.BoxGeometry(segLen - 0.05, DOOR_H - 0.05, 0.04), getDoorMat(matchedDoor?.doorType))
             doorPanel.position.set(mx, DOOR_H / 2, mz)
             doorPanel.rotation.y = angle
             dg.add(doorPanel)
@@ -298,14 +307,12 @@ function Scene3D({ onRackDblClick }, ref) {
         if (Math.hypot(nx, nz) < 0.8) matchedDoorIds.add(d.id)
       })
     })
-    const doorGlassMat = new THREE.MeshStandardMaterial({ color: 0x8ab4c8, transparent: true, opacity: 0.45, roughness: 0.1, metalness: 0.2 })
     const doorFrameMat2 = new THREE.MeshStandardMaterial({ color: 0x888888, roughness: 0.7 })
     doors.forEach((d: Door) => {
       if (matchedDoorIds.has(d.id)) return  // 벽 분할로 이미 처리됨
       const dmx = d.x + d.w / 2, dmz = d.y + d.h / 2
       const rot2 = d.rotation ? -d.rotation * Math.PI / 180 : 0
-      // 유리 패널
-      const panel = new THREE.Mesh(new THREE.BoxGeometry(d.w - 0.05, DOOR_H - 0.05, 0.04), doorGlassMat)
+      const panel = new THREE.Mesh(new THREE.BoxGeometry(d.w - 0.05, DOOR_H - 0.05, 0.04), getDoorMat(d.doorType))
       panel.position.set(dmx, DOOR_H / 2, dmz)
       panel.rotation.y = rot2
       dg.add(panel)

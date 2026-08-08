@@ -2,7 +2,7 @@ import { create } from 'zustand'
 import { immer } from 'zustand/middleware/immer'
 import { db } from '@/db/db'
 import type {
-  FloorProject, Wall, Door, Column, Pdu, Rack, Device, FloorEquip,
+  FloorProject, Wall, Door, Column, Pdu, Rack, Device, FloorEquip, Asset,
   AppMode, EditTool, SelectType
 } from '@/types'
 
@@ -56,6 +56,11 @@ interface ProjectState {
   updateEquip: (id: string, patch: Partial<FloorEquip>) => void
   removeEquip: (id: string) => void
   setFloorSize: (cols: number, rows: number) => void
+  // Asset CRUD (stored inside project)
+  addAsset: (asset: Omit<Asset,'id'>) => Asset
+  updateAsset: (id: string, patch: Partial<Asset>) => void
+  deleteAsset: (id: string) => void
+  getByDeviceId: (deviceId: string) => Asset | undefined
 }
 
 function blankProject(name = '새 전산실'): FloorProject {
@@ -69,7 +74,7 @@ function blankProject(name = '새 전산실'): FloorProject {
       { id: 'w-w', x1: 0, y1: 0, x2: 0, y2: 12 },
       { id: 'w-e', x1: 12, y1: 0, x2: 12, y2: 12 },
     ],
-    doors: [], columns: [], pdus: [], racks: [], devices: [], equips: [],
+    doors: [], columns: [], pdus: [], racks: [], devices: [], equips: [], assets: [],
     updatedAt: new Date().toISOString(),
   }
 }
@@ -85,7 +90,14 @@ export const useProjectStore = create<ProjectState>()(
 
     async loadProject(id) {
       const p = await db.projects.get(id)
-      if (p) set(s => { s.project = { ...p, equips: p.equips ?? [] }; s.isDirty = false })
+      if (!p) return
+      // 기존 IndexedDB assets 마이그레이션 (최초 1회)
+      let assets = p.assets ?? []
+      if (assets.length === 0) {
+        const oldAssets = await db.assets.toArray()
+        if (oldAssets.length > 0) { assets = oldAssets }
+      }
+      set(s => { s.project = { ...p, equips: p.equips ?? [], assets }; s.isDirty = false })
     },
 
     async newProject(name = '새 전산실') {
@@ -161,6 +173,20 @@ export const useProjectStore = create<ProjectState>()(
       s.project.floorRows = clamp(rows, 6, 60)
       s.isDirty = true
     }),
+
+    addAsset: (data) => {
+      const asset: Asset = { id: 'asset-' + Date.now().toString(36), ...data }
+      set(s => { s.project?.assets.push(asset); s.isDirty = true })
+      return asset
+    },
+    updateAsset: (id, patch) => set(s => {
+      const a = s.project?.assets.find(x => x.id === id)
+      if (a) { Object.assign(a, patch); s.isDirty = true }
+    }),
+    deleteAsset: (id) => set(s => {
+      if (s.project) { s.project.assets = s.project.assets.filter(x => x.id !== id); s.isDirty = true }
+    }),
+    getByDeviceId: (deviceId) => get().project?.assets.find(a => a.deviceId === deviceId),
   }))
 )
 

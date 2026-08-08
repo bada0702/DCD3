@@ -107,6 +107,7 @@ export interface FloorProject {
   racks: Rack[]
   devices: Device[]
   equips: FloorEquip[]
+  assets: Asset[]
   updatedAt: string
 }
 

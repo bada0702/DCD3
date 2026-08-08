@@ -1,45 +1,22 @@
-import { create } from 'zustand'
-import { db } from '@/db/db'
-import type { Asset, AssetStatus } from '@/types'
+// assetStore: projectStore의 project.assets를 그대로 노출하는 thin wrapper.
+// 기존 컴포넌트 import 경로를 유지하기 위해 남겨둠.
+import { useProjectStore } from './projectStore'
+import type { Asset } from '@/types'
 
-interface AssetState {
-  assets: Asset[]
-  loading: boolean
-  fetchAssets: () => Promise<void>
-  addAsset: (asset: Omit<Asset, 'id'>) => Promise<Asset>
-  updateAsset: (id: string, patch: Partial<Asset>) => Promise<void>
-  deleteAsset: (id: string) => Promise<void>
-  getByDeviceId: (deviceId: string) => Asset | undefined
+export function useAssetStore() {
+  const project = useProjectStore(s => s.project)
+  const addAsset = useProjectStore(s => s.addAsset)
+  const updateAsset = useProjectStore(s => s.updateAsset)
+  const deleteAsset = useProjectStore(s => s.deleteAsset)
+  const getByDeviceId = useProjectStore(s => s.getByDeviceId)
+
+  return {
+    assets: (project?.assets ?? []) as Asset[],
+    loading: false,
+    fetchAssets: async () => {},   // no-op: assets live in project now
+    addAsset,
+    updateAsset,
+    deleteAsset,
+    getByDeviceId,
+  }
 }
-
-export const useAssetStore = create<AssetState>((set, get) => ({
-  assets: [],
-  loading: false,
-
-  async fetchAssets() {
-    set({ loading: true })
-    const assets = await db.assets.toArray()
-    set({ assets, loading: false })
-  },
-
-  async addAsset(data) {
-    const asset: Asset = { id: 'asset-' + Date.now().toString(36), ...data }
-    await db.assets.put(asset)
-    set(s => ({ assets: [...s.assets, asset] }))
-    return asset
-  },
-
-  async updateAsset(id, patch) {
-    await db.assets.update(id, patch)
-    set(s => ({ assets: s.assets.map(a => a.id === id ? { ...a, ...patch } : a) }))
-  },
-
-  async deleteAsset(id) {
-    await db.assets.delete(id)
-    set(s => ({ assets: s.assets.filter(a => a.id !== id) }))
-  },
-
-  getByDeviceId(deviceId) {
-    return get().assets.find(a => a.deviceId === deviceId)
-  },
-}))

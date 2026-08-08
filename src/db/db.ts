@@ -32,11 +32,10 @@ export class DCD3Database extends Dexie {
 
 export const db = new DCD3Database()
 
-// ── JSON export / import ──────────────────────────────────────
+// ── JSON export / import (프로젝트 전용, assets 포함) ─────────
 export async function exportToJson(projectId: string): Promise<string> {
   const project = await db.projects.get(projectId)
-  const assets = await db.assets.toArray()
-  return JSON.stringify({ version: 2, project, assets }, null, 2)
+  return JSON.stringify({ version: 3, project }, null, 2)
 }
 
 export async function importFromJson(json: string): Promise<FloorProject | null> {
@@ -55,17 +54,71 @@ export async function importFromJson(json: string): Promise<FloorProject | null>
       racks: (data.racks || []).map((r: any) => ({ tileW: 1, tileD: 2, ...r })),
       devices: data.devices || [],
       equips: data.equips || [],
+      assets: data.assets || [],
       updatedAt: new Date().toISOString(),
     }
-    await db.projects.put(project)
-    if (data.assets?.length) await db.assets.bulkPut(data.assets)
   } else if (data.version === 2 && data.project) {
-    // ensure equips exists for older v2 files
-    project = { equips: [], ...data.project } as FloorProject
-    await db.projects.put(project!)
-    if (data.assets?.length) await db.assets.bulkPut(data.assets)
+    // v2: assets were separate; merge into project
+    project = { equips: [], assets: data.assets || [], ...data.project } as FloorProject
+  } else if (data.version === 3 && data.project) {
+    project = { equips: [], assets: [], ...data.project } as FloorProject
   }
+  if (project) await db.projects.put(project)
   return project
+}
+
+// ── CSV 자산목록 export ───────────────────────────────────────
+const CSV_HEADERS = [
+  'assetNumber','serial','manufacturer','model','serverName','hostname','ip',
+  'category','uHeight','depth','weight','power','ports',
+  'purchaseDate','warranty','status','department','owner','notes','deviceId'
+]
+
+export function exportAssetsToCSV(assets: import('@/types').Asset[]): string {
+  const escape = (v: unknown) => {
+    const s = String(v ?? '')
+    return s.includes(',') || s.includes('"') || s.includes('\n') ? `"${s.replace(/"/g, '""')}"` : s
+  }
+  const rows = [
+    CSV_HEADERS.join(','),
+    ...assets.map(a => CSV_HEADERS.map(h => escape(a[h as keyof typeof a])).join(','))
+  ]
+  return rows.join('\r\n')
+}
+
+export function importAssetsFromCSV(csv: string): Omit<import('@/types').Asset, 'id'>[] {
+  const lines = csv.split(/\r?\n/).filter(l => l.trim())
+  if (lines.length < 2) return []
+  const headers = lines[0].split(',').map(h => h.trim().replace(/^"|"$/g, ''))
+  return lines.slice(1).map(line => {
+    const vals = line.match(/("(?:[^"]|"")*"|[^,]*)/g)?.map(v =>
+      v.startsWith('"') ? v.slice(1, -1).replace(/""/g, '"') : v
+    ) ?? []
+    const obj: Record<string, string> = {}
+    headers.forEach((h, i) => { obj[h] = vals[i] ?? '' })
+    return {
+      assetNumber: obj.assetNumber || '',
+      serial: obj.serial || '',
+      manufacturer: obj.manufacturer || '',
+      model: obj.model || '',
+      serverName: obj.serverName || undefined,
+      hostname: obj.hostname || undefined,
+      ip: obj.ip || undefined,
+      category: (obj.category as any) || undefined,
+      uHeight: obj.uHeight ? Number(obj.uHeight) : undefined,
+      depth: obj.depth ? Number(obj.depth) : undefined,
+      weight: obj.weight ? Number(obj.weight) : undefined,
+      power: obj.power ? Number(obj.power) : undefined,
+      ports: obj.ports ? Number(obj.ports) : undefined,
+      purchaseDate: obj.purchaseDate || '',
+      warranty: obj.warranty || '',
+      status: (obj.status as any) || '운영',
+      department: obj.department || '',
+      owner: obj.owner || '',
+      notes: obj.notes || undefined,
+      deviceId: obj.deviceId || null,
+    }
+  })
 }
 
 // ── Seed default device library ───────────────────────────────

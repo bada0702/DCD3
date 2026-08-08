@@ -459,15 +459,17 @@ function Scene3D({ onRackDblClick }, ref) {
       ir.forEach(d => {
         const bH = d.uHeight * 0.05 * 0.9
         // 장비 깊이: d.depth(mm) → 타일 단위(600mm=1tile), 랙 내부 깊이 초과 방지
-        const specDepth = specs.find(s => s.model === d.model && s.manufacturer === d.manufacturer)?.depth
-        const depthMm = d.depth || specDepth || 600
+        const spec = specs.find(s => s.model === d.model && s.manufacturer === d.manufacturer)
+        const specDepth = spec?.depth
+        // spec이 있으면 라이브러리 최신값 우선, 없으면 장비 자체 값 사용
+        const depthMm = specDepth || d.depth || 600
         const maxDepth = tD * 0.9 - 0.08
         const bD = Math.min(depthMm / 600, maxDepth)
         const bGeo = new THREE.BoxGeometry(tW * 0.82, bH, bD)
 
         const color = CAT_HEX[d.category] ?? 0x5980a6
         const sideMat = new THREE.MeshStandardMaterial({ color })
-        const specImage = specs.find(s => s.model === d.model && s.manufacturer === d.manufacturer)?.frontImageUrl
+        const specImage = spec?.frontImageUrl
         const frontImageUrl = d.frontImageUrl || specImage
         const frontTex = frontImageUrl ? getFrontTexture(frontImageUrl) : null
         const frontMat = frontTex

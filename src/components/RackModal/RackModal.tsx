@@ -244,6 +244,14 @@ export function RackModal() {
                   )}
                   <div style={{ flex: 1, minWidth: 0 }}>
                     <div style={{ fontWeight: 600, fontSize: 12, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{asset.assetNumber} · {asset.model}</div>
+                    {(asset.serverName || asset.hostname) && (
+                      <div style={{ fontSize: 11, color: '#2563eb', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                        {asset.serverName && <span>{asset.serverName}</span>}
+                        {asset.serverName && asset.hostname && <span style={{ color: '#9ca3af' }}> / </span>}
+                        {asset.hostname && <span>{asset.hostname}</span>}
+                        {asset.ip && <span style={{ color: '#6b7280' }}> ({asset.ip})</span>}
+                      </div>
+                    )}
                     <div style={{ fontSize: 11, color: '#6b7280' }}>
                       {asset.manufacturer} · {asset.uHeight ?? 1}U · {asset.power ?? 0}W
                       {asset.depth ? ` · ${asset.depth}mm` : ''}

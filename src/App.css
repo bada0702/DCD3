@@ -1,0 +1,35 @@
+*, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0 }
+
+body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; background: #f9fafb; color: #111; overflow: hidden }
+
+.app { height: 100vh; display: flex; flex-direction: column }
+
+/* Menubar */
+.menubar { height: 36px; display: flex; align-items: center; gap: 8px; padding: 0 12px; border-bottom: 1px solid #e5e7eb; background: #fff; flex: none; z-index: 10 }
+.brand { font-size: 13px; font-weight: 700; white-space: nowrap }
+.brand-tag { color: #2563eb; font-size: 11px; font-weight: 400; letter-spacing: .06em; margin-left: 4px }
+.menu-btn { background: none; border: none; padding: 4px 10px; font-size: 13px; cursor: pointer; border-radius: 4px; color: #374151 }
+.menu-btn:hover { background: #f3f4f6 }
+
+/* Dropdown */
+.dropdown { position: absolute; top: calc(100% + 4px); left: 0; min-width: 180px; background: #fff; border: 1px solid #e5e7eb; border-radius: 6px; box-shadow: 0 8px 24px rgba(0,0,0,.12); padding: 4px 0 }
+.dd-item { padding: 8px 14px; font-size: 13px; cursor: pointer; white-space: nowrap }
+.dd-item:hover { background: #eff6ff }
+.dd-sep { border: none; border-top: 1px solid #e5e7eb; margin: 4px 0 }
+.dd-item { display: flex; justify-content: space-between; align-items: center }
+.dd-key  { font-size: 10px; color: #9ca3af; margin-left: 16px }
+
+/* Body */
+.body { flex: 1; display: flex; flex-direction: column; min-height: 0 }
+.mode-bar { display: flex; gap: 4px; padding: 6px 12px; border-bottom: 1px solid #e5e7eb; background: #fff; flex: none }
+.mode-btn { padding: 4px 14px; border: 1px solid #d1d5db; border-radius: 5px; background: #f9fafb; font-size: 13px; cursor: pointer; color: #374151 }
+.mode-btn.active { background: #2563eb; color: #fff; border-color: #2563eb }
+.content { flex: 1; display: flex; min-height: 0; overflow: hidden }
+
+/* Panels */
+.panel-left  { width: 240px; flex: none; border-right: 1px solid #e5e7eb; background: #fff; display: flex; flex-direction: column; overflow: hidden }
+.panel-right { width: 290px; flex: none; border-left: 1px solid #e5e7eb; background: #fff; display: flex; flex-direction: column; overflow-y: auto }
+.panel-center { flex: 1; display: flex; flex-direction: column; min-width: 0; min-height: 0; position: relative; overflow: hidden }
+
+/* Status bar */
+.statusbar { height: 26px; display: flex; gap: 16px; align-items: center; padding: 0 12px; border-top: 1px solid #e5e7eb; background: #fff; font-size: 12px; flex: none }

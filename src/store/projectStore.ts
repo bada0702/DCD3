@@ -1,0 +1,167 @@
+import { create } from 'zustand'
+import { immer } from 'zustand/middleware/immer'
+import { db } from '@/db/db'
+import type {
+  FloorProject, Wall, Door, Column, Pdu, Rack, Device, FloorEquip,
+  AppMode, EditTool, SelectType
+} from '@/types'
+
+const TILE_MM = 600
+
+function uid(prefix: string) { return `${prefix}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2,6)}` }
+function clamp(v: number, a: number, b: number) { return Math.max(a, Math.min(b, v)) }
+
+interface Selection { type: SelectType; id: string | null }
+
+interface ProjectState {
+  // Project
+  project: FloorProject | null
+  isDirty: boolean
+  // UI
+  mode: AppMode
+  editTool: EditTool
+  selection: Selection
+  rackModalId: string | null
+  // Actions
+  loadProject: (id: string) => Promise<void>
+  newProject: (name?: string) => Promise<FloorProject>
+  saveProject: () => Promise<void>
+  saveProjectAs: (name: string) => Promise<FloorProject>
+  renameProject: (name: string) => void
+  setMode: (mode: AppMode) => void
+  setTool: (tool: EditTool) => void
+  select: (type: SelectType, id: string | null) => void
+  openRackModal: (rackId: string) => void
+  closeRackModal: () => void
+  // Floor mutations
+  addWall: (wall: Omit<Wall,'id'>) => void
+  updateWall: (id: string, patch: Partial<Wall>) => void
+  removeWall: (id: string) => void
+  addDoor: (door: Omit<Door,'id'>) => void
+  updateDoor: (id: string, patch: Partial<Door>) => void
+  removeDoor: (id: string) => void
+  addColumn: (col: Omit<Column,'id'>) => void
+  updateColumn: (id: string, patch: Partial<Column>) => void
+  removeColumn: (id: string) => void
+  addPdu: (pdu: Omit<Pdu,'id'>) => void
+  updatePdu: (id: string, patch: Partial<Pdu>) => void
+  removePdu: (id: string) => void
+  addRack: (rack: Omit<Rack,'id'>) => void
+  updateRack: (id: string, patch: Partial<Rack>) => void
+  removeRack: (id: string) => void
+  addDevice: (device: Omit<Device,'id'>) => void
+  updateDevice: (id: string, patch: Partial<Device>) => void
+  removeDevice: (id: string) => void
+  addEquip: (equip: Omit<FloorEquip,'id'>) => void
+  updateEquip: (id: string, patch: Partial<FloorEquip>) => void
+  removeEquip: (id: string) => void
+  setFloorSize: (cols: number, rows: number) => void
+}
+
+function blankProject(name = '새 전산실'): FloorProject {
+  const id = uid('project')
+  return {
+    id, name,
+    floorCols: 12, floorRows: 12,
+    walls: [
+      { id: 'w-n', x1: 0, y1: 0, x2: 12, y2: 0 },
+      { id: 'w-s', x1: 0, y1: 12, x2: 12, y2: 12 },
+      { id: 'w-w', x1: 0, y1: 0, x2: 0, y2: 12 },
+      { id: 'w-e', x1: 12, y1: 0, x2: 12, y2: 12 },
+    ],
+    doors: [], columns: [], pdus: [], racks: [], devices: [], equips: [],
+    updatedAt: new Date().toISOString(),
+  }
+}
+
+export const useProjectStore = create<ProjectState>()(
+  immer((set, get) => ({
+    project: null,
+    isDirty: false,
+    mode: '2d',
+    editTool: null,
+    selection: { type: null, id: null },
+    rackModalId: null,
+
+    async loadProject(id) {
+      const p = await db.projects.get(id)
+      if (p) set(s => { s.project = { ...p, equips: p.equips ?? [] }; s.isDirty = false })
+    },
+
+    async newProject(name = '새 전산실') {
+      const p = blankProject(name)
+      await db.projects.put(p)
+      set(s => { s.project = p; s.isDirty = false; s.selection = { type: null, id: null } })
+      return p
+    },
+
+    async saveProject() {
+      const { project } = get()
+      if (!project) return
+      const p = { ...project, updatedAt: new Date().toISOString() }
+      await db.projects.put(p)
+      set(s => { s.isDirty = false; if (s.project) s.project.updatedAt = p.updatedAt })
+    },
+
+    async saveProjectAs(name: string) {
+      const { project } = get()
+      const base = project ?? blankProject()
+      const newId = uid('project')
+      const p: FloorProject = { ...base, id: newId, name, updatedAt: new Date().toISOString() }
+      await db.projects.put(p)
+      set(s => { s.project = p; s.isDirty = false })
+      return p
+    },
+
+    renameProject: (name: string) => set(s => { if (s.project) { s.project.name = name; s.isDirty = true } }),
+
+    setMode: (mode) => set(s => { s.mode = mode }),
+    setTool: (tool) => set(s => { s.editTool = tool }),
+    select: (type, id) => set(s => { s.selection = { type, id } }),
+    openRackModal: (rackId) => set(s => { s.rackModalId = rackId }),
+    closeRackModal: () => set(s => { s.rackModalId = null }),
+
+    // ── Mutations ──────────────────────────────────────────────
+    addWall: (w) => set(s => { s.project?.walls.push({ id: uid('wall'), ...w }); s.isDirty = true }),
+    updateWall: (id, patch) => set(s => { const i = s.project?.walls.findIndex(x => x.id === id); if (i != null && i >= 0) Object.assign(s.project!.walls[i], patch); s.isDirty = true }),
+    removeWall: (id) => set(s => { if (s.project) s.project.walls = s.project.walls.filter(x => x.id !== id); s.isDirty = true }),
+
+    addDoor: (d) => set(s => { s.project?.doors.push({ id: uid('door'), ...d }); s.isDirty = true }),
+    updateDoor: (id, patch) => set(s => { const i = s.project?.doors.findIndex(x => x.id === id); if (i != null && i >= 0) Object.assign(s.project!.doors[i], patch); s.isDirty = true }),
+    removeDoor: (id) => set(s => { if (s.project) s.project.doors = s.project.doors.filter(x => x.id !== id); s.isDirty = true }),
+
+    addColumn: (c) => set(s => { s.project?.columns.push({ id: uid('col'), ...c }); s.isDirty = true }),
+    updateColumn: (id, patch) => set(s => { const i = s.project?.columns.findIndex(x => x.id === id); if (i != null && i >= 0) Object.assign(s.project!.columns[i], patch); s.isDirty = true }),
+    removeColumn: (id) => set(s => { if (s.project) s.project.columns = s.project.columns.filter(x => x.id !== id); s.isDirty = true }),
+
+    addPdu: (p) => set(s => { s.project?.pdus.push({ id: uid('pdu'), ...p }); s.isDirty = true }),
+    updatePdu: (id, patch) => set(s => { const i = s.project?.pdus.findIndex(x => x.id === id); if (i != null && i >= 0) Object.assign(s.project!.pdus[i], patch); s.isDirty = true }),
+    removePdu: (id) => set(s => { if (s.project) s.project.pdus = s.project.pdus.filter(x => x.id !== id); s.isDirty = true }),
+
+    addRack: (r) => set(s => { s.project?.racks.push({ id: uid('rack'), ...r }); s.isDirty = true }),
+    updateRack: (id, patch) => set(s => { const i = s.project?.racks.findIndex(x => x.id === id); if (i != null && i >= 0) Object.assign(s.project!.racks[i], patch); s.isDirty = true }),
+    removeRack: (id) => set(s => {
+      if (!s.project) return
+      s.project.racks = s.project.racks.filter(x => x.id !== id)
+      s.project.devices = s.project.devices.filter(d => d.rackId !== id)
+      s.isDirty = true
+    }),
+
+    addDevice: (d) => set(s => { s.project?.devices.push({ id: uid('dev'), ...d }); s.isDirty = true }),
+    updateDevice: (id, patch) => set(s => { const i = s.project?.devices.findIndex(x => x.id === id); if (i != null && i >= 0) Object.assign(s.project!.devices[i], patch); s.isDirty = true }),
+    removeDevice: (id) => set(s => { if (s.project) s.project.devices = s.project.devices.filter(x => x.id !== id); s.isDirty = true }),
+
+    addEquip: (e) => set(s => { s.project?.equips.push({ id: uid('equip'), ...e }); s.isDirty = true }),
+    updateEquip: (id, patch) => set(s => { const i = s.project?.equips.findIndex(x => x.id === id); if (i != null && i >= 0) Object.assign(s.project!.equips[i], patch); s.isDirty = true }),
+    removeEquip: (id) => set(s => { if (s.project) s.project.equips = s.project.equips.filter(x => x.id !== id); s.isDirty = true }),
+
+    setFloorSize: (cols, rows) => set(s => {
+      if (!s.project) return
+      s.project.floorCols = clamp(cols, 6, 60)
+      s.project.floorRows = clamp(rows, 6, 60)
+      s.isDirty = true
+    }),
+  }))
+)
+
+export { blankProject, uid, clamp, TILE_MM }

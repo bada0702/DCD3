@@ -403,7 +403,9 @@ export const Editor2D = forwardRef<SVGSVGElement>(function Editor2D(_, ref) {
             return (
               <g key={d.id} transform={`rotate(${rot},${cx},${cy})`}>
                 <rect x={d.x * TILE} y={d.y * TILE} width={d.w * TILE} height={Math.max(d.h * TILE, 6)}
-                  fill="#dbeafe" stroke={d.isSel ? '#2563eb' : '#3b82f6'} strokeWidth={d.isSel ? 2.5 : 1.5} cursor="grab"
+                  fill={d.doorType === '철문' ? '#d1d5db' : d.doorType === '나무문' ? '#d4a574' : '#dbeafe'}
+                  stroke={d.isSel ? '#2563eb' : d.doorType === '철문' ? '#6b7280' : d.doorType === '나무문' ? '#92400e' : '#3b82f6'}
+                  strokeWidth={d.isSel ? 2.5 : 1.5} cursor="grab"
                   onClick={e => { e.stopPropagation(); select('door', d.id) }}
                   onMouseDown={e => { e.stopPropagation(); if (!editTool) { const door = doors.find(x => x.id === d.id)!; doorDrag.current = { id: d.id, moved: false, startX: e.clientX, startY: e.clientY, ox: door.x, oy: door.y } } }}/>
                 {/* 문 호 표시 */}

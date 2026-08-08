@@ -1,6 +1,8 @@
 import { useProjectStore } from '@/store/projectStore'
 import { TILE_MM, calcCap, clamp } from '@/lib/utils'
-import type { RackType } from '@/types'
+import type { RackType, DoorType } from '@/types'
+
+const DOOR_TYPES: DoorType[] = ['유리문', '철문', '나무문']
 
 const EQUIP_LABEL: Record<string, string> = { CRAC:'항온항습기', UPS:'UPS', CABLE_TRAY:'통신배관' }
 
@@ -160,6 +162,19 @@ export function Properties() {
           <Row k="폭" v={`${Math.round(door.w * TILE_MM)}mm`}/>
           <Row k="방향" v={`${rot}°`}/>
           <Row k="힌트" v="끝점 드래그로 크기 조절"/>
+        </div>
+        <div>
+          <div style={{ fontSize: 11, color: '#6b7280', marginBottom: 4 }}>문 종류</div>
+          <div style={{ display: 'flex', gap: 4 }}>
+            {DOOR_TYPES.map(t => (
+              <button key={t} onClick={() => updateDoor(id, { doorType: t })}
+                style={{ flex: 1, padding: '5px 4px', fontSize: 11, border: '1px solid',
+                  borderColor: (door.doorType ?? '유리문') === t ? '#2563eb' : '#d1d5db',
+                  background: (door.doorType ?? '유리문') === t ? '#eff6ff' : '#fff',
+                  color: (door.doorType ?? '유리문') === t ? '#2563eb' : '#374151',
+                  borderRadius: 4, cursor: 'pointer' }}>{t}</button>
+            ))}
+          </div>
         </div>
         <button onClick={() => updateDoor(id, { rotation: (rot + 90) % 360 })} style={btnSec}>90° 회전</button>
         <button onClick={() => removeDoor(id)} style={btnDanger}>삭제</button>

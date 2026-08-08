@@ -366,9 +366,9 @@ function Scene3D({ onRackDblClick }, ref) {
       const isWallTV = eq.kind === 'WALL_TV'
       const yOffset = (cfg as any).yOffset ?? 0
       const yBase = isCable ? (eq.cablePath === 'underfloor' ? -0.727 : 3.2) : yOffset
-      // WALL_TV: 가로(eq.w) × 세로높이(cfg.h) × 얇은깊이(cfg.depth)
+      // WALL_TV: 가로(eq.w) × 세로높이(16:9비율) × 얇은깊이(cfg.depth)
       const geoW = eq.w * 0.9
-      const geoH = cfg.h
+      const geoH = isWallTV ? eq.w * 0.9 * (9 / 16) : cfg.h
       const geoD = isWallTV ? (cfg as any).depth : eq.h * 0.9
       const geo = new THREE.BoxGeometry(geoW, geoH, geoD)
       const mat = new THREE.MeshStandardMaterial({ color: cfg.color, transparent: isCable, opacity: isCable ? 0.6 : 1 })

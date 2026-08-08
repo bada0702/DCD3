@@ -264,7 +264,7 @@ export function Properties() {
           </div>
         </div>
         <div>
-          <div style={lbl}>깊이</div>
+          <div style={lbl}>{eq.kind === 'WALL_TV' ? '높이' : '깊이'}</div>
           <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
             <button onClick={() => updateEquip(id, { h: Math.round(clamp(eq.h - 0.5, 0.5, 8) * 2) / 2 })} style={stepBtn}>－</button>
             <span style={{ flex: 1, textAlign: 'center', fontSize: 12 }}>{Math.round(eq.h * TILE_MM)}mm</span>

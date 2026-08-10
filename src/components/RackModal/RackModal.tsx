@@ -88,10 +88,11 @@ export function RackModal() {
   }
 
   function handleRemoveDevice(deviceId: string) {
-    if (!confirm('장비를 제거하시겠습니까?')) return
-    // 연결된 자산 deviceId 초기화
     const linked = assets.find(a => a.deviceId === deviceId)
-    if (linked) updateAsset(linked.id, { deviceId: null })
+    const connCount = linked ? (project?.connections.filter(c => c.assetA === linked.id || c.assetB === linked.id).length ?? 0) : 0
+    const msg = connCount > 0 ? `장비를 제거하시겠습니까? 연결된 케이블 ${connCount}개도 함께 삭제됩니다.` : '장비를 제거하시겠습니까?'
+    if (!confirm(msg)) return
+    // 자산 deviceId 초기화 + 커넥션 정리는 removeDevice가 캐스케이드로 처리한다.
     removeDevice(deviceId)
   }
 
@@ -196,6 +197,7 @@ export function RackModal() {
                     <div style={{ fontSize: 10, color: '#fff', fontWeight: 600, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>U{d.uStart} {d.model}</div>
                     <div style={{ fontSize: 9, color: 'rgba(255,255,255,.6)' }}>
                       {linkedAsset ? linkedAsset.assetNumber : ''}{d.power ? ` · ${d.power}W` : ''}
+                      {linkedAsset?.portList?.length ? ` · 포트 ${linkedAsset.portList.filter(p => p.used).length}/${linkedAsset.portList.length}` : ''}
                     </div>
                   </div>
                   <button onClick={() => handleRemoveDevice(d.id)}

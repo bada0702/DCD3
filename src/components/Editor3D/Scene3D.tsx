@@ -4,11 +4,61 @@ import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js'
 import { useProjectStore } from '@/store/projectStore'
 import { db } from '@/db/db'
 import { useLiveQuery } from 'dexie-react-hooks'
-import type { Rack, Device, Door, Wall } from '@/types'
+import type { Rack, Device, Door, Wall, FloorProject, Connection, FloorEquip } from '@/types'
 
 const CAT_HEX: Record<string, number> = {
   Server: 0x2e5980, Network: 0x1a5c4a, Storage: 0x5a4a6e,
   Backup: 0x6e4a2a, Power: 0x1a2030, PDU: 0x7a4a00,
+}
+
+const CABLE_COLOR: Record<string, number> = {
+  'UTP-Cat6': 0x60a5fa, 'UTP-Cat6a': 0x2563eb, 'Fiber-OM3': 0xfb923c, 'Fiber-OM4': 0xea580c,
+  'DAC': 0xa855f7, 'AOC': 0xc084fc, 'Power-Cord': 0x374151,
+}
+const UNROUTED_COLOR = 0xdc2626
+
+// 장비의 3D 월드 좌표(랙 중심 + U높이) — 회전/전면오프셋은 무시한 근사치(케이블은 스키매틱 표시용).
+function deviceWorldPos(project: FloorProject, device: Device): THREE.Vector3 | null {
+  const rack = project.racks.find(r => r.id === device.rackId)
+  if (!rack) return null
+  const cx = rack.x + (rack.tileW || 1) / 2, cz = rack.y + (rack.tileD || 2) / 2
+  const y = (device.uStart + (device.uHeight - 1) / 2) * 0.05
+  return new THREE.Vector3(cx, y, cz)
+}
+
+// 라우팅된 케이블이 지나갈 것으로 보이는 트레이 높이 — 중간점에 가장 가까운 트레이의
+// cablePath를 실제로 조회한다(추측 대신 project.equips 데이터를 사용).
+function nearestTrayHeight(project: FloorProject, posA: THREE.Vector3, posB: THREE.Vector3): number {
+  const trays = project.equips.filter(e => e.kind === 'CABLE_TRAY')
+  if (!trays.length) return 3.2
+  const midX = (posA.x + posB.x) / 2, midZ = (posA.z + posB.z) / 2
+  let best: FloorEquip | null = null, bestD = Infinity
+  for (const t of trays) {
+    const d = Math.hypot(midX - (t.x + t.w / 2), midZ - (t.y + t.h / 2))
+    if (d < bestD) { bestD = d; best = t }
+  }
+  return best?.cablePath === 'underfloor' ? -0.727 : 3.2
+}
+
+function buildCableMesh(project: FloorProject, conn: Connection): THREE.Mesh | null {
+  const assetA = project.assets.find(a => a.id === conn.assetA)
+  const assetB = project.assets.find(a => a.id === conn.assetB)
+  const devA = project.devices.find(d => d.id === assetA?.deviceId)
+  const devB = project.devices.find(d => d.id === assetB?.deviceId)
+  if (!devA || !devB) return null
+  const posA = deviceWorldPos(project, devA)
+  const posB = deviceWorldPos(project, devB)
+  if (!posA || !posB) return null
+
+  const color = conn.routed ? (CABLE_COLOR[conn.cableType] ?? 0x60a5fa) : UNROUTED_COLOR
+  const curve = conn.routed
+    ? new THREE.CatmullRomCurve3([posA, new THREE.Vector3((posA.x + posB.x) / 2, nearestTrayHeight(project, posA, posB), (posA.z + posB.z) / 2), posB])
+    : new THREE.LineCurve3(posA, posB)
+  const geo = new THREE.TubeGeometry(curve, 24, 0.015, 6, false)
+  const mat = new THREE.MeshStandardMaterial({ color, transparent: !conn.routed, opacity: conn.routed ? 1 : 0.55 })
+  const mesh = new THREE.Mesh(geo, mat)
+  mesh.userData = { kind: 'connection', connectionId: conn.id }
+  return mesh
 }
 
 const textureCache = new Map<string, THREE.Texture>()
@@ -41,6 +91,9 @@ function Scene3D({ onRackDblClick }, ref) {
     dg: THREE.Group
     raf: number
     hitMeshes: THREE.Mesh[]
+    cableGroup: THREE.Group
+    cableMeshMap: Map<string, THREE.Object3D>
+    cableHitMeshes: THREE.Mesh[]
   } | null>(null)
 
   const project = useProjectStore(s => s.project)
@@ -122,10 +175,12 @@ function Scene3D({ onRackDblClick }, ref) {
       mouse.x = (e.offsetX / el.clientWidth) * 2 - 1
       mouse.y = -(e.offsetY / el.clientHeight) * 2 + 1
       raycaster.setFromCamera(mouse, camera)
-      // 랙 hitMesh만 대상으로 raycasting (정확도 보장)
+      // 랙 hitMesh + 케이블 메시 대상으로 raycasting (정확도 보장)
       const hm = threeRef.current?.hitMeshes ?? []
-      const hits = hm.length
-        ? raycaster.intersectObjects(hm)
+      const chm = threeRef.current?.cableHitMeshes ?? []
+      const targets = [...hm, ...chm]
+      const hits = targets.length
+        ? raycaster.intersectObjects(targets)
         : raycaster.intersectObjects(dg.children, true)
       if (!hits.length) return null
       for (const hit of hits) {
@@ -143,6 +198,7 @@ function Scene3D({ onRackDblClick }, ref) {
       if (!obj) { select(null, null); return }
       const ud = obj.userData as any
       if (ud.kind === 'rack') select('rack', ud.rackId)
+      else if (ud.kind === 'connection') select('connection', ud.connectionId)
     })
     renderer.domElement.addEventListener('dblclick', e => {
       const obj = pick(e)
@@ -156,11 +212,20 @@ function Scene3D({ onRackDblClick }, ref) {
       }
     })
 
-    threeRef.current = { renderer, scene, camera, controls, dg, raf, hitMeshes: [] }
+    const cableGroup = new THREE.Group()
+    scene.add(cableGroup)
+
+    threeRef.current = { renderer, scene, camera, controls, dg, raf, hitMeshes: [], cableGroup, cableMeshMap: new Map(), cableHitMeshes: [] }
 
     return () => {
       cancelAnimationFrame(raf)
       ro.disconnect()
+      cableGroup.traverse(o => {
+        const m = o as THREE.Mesh
+        if (m.geometry) m.geometry.dispose()
+        const mat = m.material
+        if (mat) (Array.isArray(mat) ? mat : [mat]).forEach(mm => mm.dispose())
+      })
       renderer.dispose()
       mount.removeChild(renderer.domElement)
       threeRef.current = null
@@ -537,6 +602,50 @@ function Scene3D({ onRackDblClick }, ref) {
       })
     })
   }, [project, selection, specs])
+
+  // ── Cable meshes: dg 재생성 루프 밖의 별도 그룹 + 연결id별 캐싱 ──────
+  // selection이 바뀔 때마다(랙 클릭 등) 위 useEffect가 dg 전체를 다시 그리지만,
+  // 이 effect는 project.connections 자체가 바뀔 때만 돌아 케이블 지오메트리를
+  // 다시 만들지 않는다(수백 개로 늘어나도 무관한 클릭에서 프레임이 안 끊기게).
+  useEffect(() => {
+    const t = threeRef.current
+    if (!t || !project) return
+    const { cableGroup, cableMeshMap } = t
+
+    const liveIds = new Set(project.connections.map(c => c.id))
+    for (const [id, obj] of cableMeshMap) {
+      if (liveIds.has(id)) continue
+      obj.traverse(o => {
+        const m = o as THREE.Mesh
+        if (m.geometry) m.geometry.dispose()
+        const mat = m.material
+        if (mat) (Array.isArray(mat) ? mat : [mat]).forEach(mm => mm.dispose())
+      })
+      cableGroup.remove(obj)
+      cableMeshMap.delete(id)
+    }
+    for (const conn of project.connections) {
+      if (cableMeshMap.has(conn.id)) continue
+      const mesh = buildCableMesh(project, conn)
+      if (!mesh) continue
+      cableMeshMap.set(conn.id, mesh)
+      cableGroup.add(mesh)
+    }
+    t.cableHitMeshes = Array.from(cableMeshMap.values()) as THREE.Mesh[]
+  }, [project?.connections, project?.racks, project?.devices, project?.assets])
+
+  // 선택된 케이블 하이라이트 — 지오메트리는 안 건드리고 재질만 갱신
+  useEffect(() => {
+    const t = threeRef.current
+    if (!t) return
+    for (const [id, obj] of t.cableMeshMap) {
+      const mesh = obj as THREE.Mesh
+      const mat = mesh.material as THREE.MeshStandardMaterial
+      const isSel = selection.type === 'connection' && selection.id === id
+      mat.emissive = new THREE.Color(isSel ? 0xffffff : 0x000000)
+      mat.emissiveIntensity = isSel ? 0.6 : 0
+    }
+  }, [selection])
 
   // ── Capture screenshot ─────────────────────────────────────
   const capture = useCallback((type: 'png' | 'jpg') => {

@@ -78,7 +78,30 @@ export interface Asset {
   weight?: number
   power?: number
   ports?: number
+  portList?: Port[]  // ports(개수)로부터 생성되는 개별 포트 배열 — 케이블 연결의 실제 대상
   frontImageUrl?: string
+}
+
+// ── Cabling ─────────────────────────────────────────────────
+export type PortType = 'RJ45' | 'SFP+' | 'SFP' | 'LC-Fiber' | 'SC-Fiber' | 'Power-C13' | 'Power-C14' | 'Power-C19' | 'Power-C20'
+
+export interface Port {
+  index: number   // 0-based, Asset.portList 내 위치
+  type: PortType
+  used: boolean
+}
+
+export type CableType = 'UTP-Cat6' | 'UTP-Cat6a' | 'Fiber-OM3' | 'Fiber-OM4' | 'DAC' | 'AOC' | 'Power-Cord'
+
+export interface Connection {
+  id: string
+  assetA: string; portA: number
+  assetB: string; portB: number
+  cableType: CableType
+  computedMm: number  // 라우팅 결과 원시 계산 길이(슬랙 포함, 반올림 전)
+  stockMm: number     // 표준 재고 길이로 반올림한 구매 기준 길이
+  wasteMm: number      // stockMm - computedMm
+  routed: boolean       // true = 트레이 경로로 라우팅됨, false = 직선 폴백(미배선)
 }
 
 // ── Special equipment (floor-standing) ───────────────────────
@@ -110,10 +133,11 @@ export interface FloorProject {
   devices: Device[]
   equips: FloorEquip[]
   assets: Asset[]
+  connections: Connection[]
   updatedAt: string
 }
 
 // ── UI state ──────────────────────────────────────────────────
-export type AppMode   = '2d' | '3d' | 'asset'
+export type AppMode   = '2d' | '3d' | 'asset' | 'cabling'
 export type EditTool  = 'wall' | 'door' | 'column' | 'rack' | 'pdu' | 'equip' | null
-export type SelectType = 'rack' | 'wall' | 'door' | 'column' | 'pdu' | 'equip' | null
+export type SelectType = 'rack' | 'wall' | 'door' | 'column' | 'pdu' | 'equip' | 'connection' | null

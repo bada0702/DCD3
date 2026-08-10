@@ -71,7 +71,11 @@ export function AssetBoard() {
 
   const handleBulkDelete = async () => {
     if (!checked.size) return
-    if (!confirm(`선택한 ${checked.size}개 자산을 삭제하시겠습니까?`)) return
+    const connCount = (project?.connections ?? []).filter(c => checked.has(c.assetA) || checked.has(c.assetB)).length
+    const msg = connCount > 0
+      ? `선택한 ${checked.size}개 자산을 삭제하시겠습니까? 연결된 케이블 ${connCount}개도 함께 삭제됩니다.`
+      : `선택한 ${checked.size}개 자산을 삭제하시겠습니까?`
+    if (!confirm(msg)) return
     for (const id of checked) await deleteAsset(id)
     setChecked(new Set())
   }

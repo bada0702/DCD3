@@ -5,6 +5,7 @@ import { db, seedDeviceLibrary, exportToJson, importFromJson } from '@/db/db'
 import { Scene3D } from '@/components/Editor3D/Scene3D'
 import { Editor2D } from '@/components/Editor2D/Editor2D'
 import { AssetBoard } from '@/components/AssetBoard/AssetBoard'
+import { CablingView } from '@/components/Cabling/CablingView'
 import { RackModal } from '@/components/RackModal/RackModal'
 import { Properties } from '@/components/Properties/Properties'
 import { LibraryPanel } from '@/components/Layout/LibraryPanel'
@@ -152,6 +153,7 @@ export default function App() {
   const show2D = mode === '2d'
   const show3D = mode === '3d'
   const showAsset = mode === 'asset'
+  const showCabling = mode === 'cabling'
 
   return (
     <div className="app">
@@ -260,9 +262,9 @@ export default function App() {
       <div className="body">
         {/* Mode tabs */}
         <div className="mode-bar">
-          {(['2d', '3d', 'asset'] as AppMode[]).map(m => (
+          {(['2d', '3d', 'asset', 'cabling'] as AppMode[]).map(m => (
             <button key={m} className={`mode-btn${mode === m ? ' active' : ''}`} onClick={() => setMode(m)}>
-              {m === '2d' ? '2D 설계' : m === '3d' ? '3D 뷰' : '자산 보드'}
+              {m === '2d' ? '2D 설계' : m === '3d' ? '3D 뷰' : m === 'asset' ? '자산 보드' : '케이블링'}
             </button>
           ))}
         </div>
@@ -286,6 +288,7 @@ export default function App() {
               />
             )}
             {showAsset && <AssetBoard />}
+            {showCabling && <CablingView />}
           </div>
 
           {/* Right panel: Properties (2D/3D only) */}

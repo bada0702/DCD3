@@ -1,9 +1,10 @@
 import { create } from 'zustand'
 import { immer } from 'zustand/middleware/immer'
 import { db } from '@/db/db'
+import { generatePorts, reconcilePortList, calcCableLength, isRackMounted } from '@/lib/cabling'
 import type {
   FloorProject, Wall, Door, Column, Pdu, Rack, Device, FloorEquip, Asset,
-  AppMode, EditTool, SelectType
+  Connection, CableType, AppMode, EditTool, SelectType
 } from '@/types'
 
 const TILE_MM = 600
@@ -58,9 +59,12 @@ interface ProjectState {
   setFloorSize: (cols: number, rows: number) => void
   // Asset CRUD (stored inside project)
   addAsset: (asset: Omit<Asset,'id'>) => Asset
-  updateAsset: (id: string, patch: Partial<Asset>) => void
+  updateAsset: (id: string, patch: Partial<Asset>) => { ok: boolean; reason?: string }
   deleteAsset: (id: string) => void
   getByDeviceId: (deviceId: string) => Asset | undefined
+  // Cabling
+  addConnection: (assetAId: string, portA: number, assetBId: string, portB: number, cableType: CableType) => { ok: boolean; reason?: string; connection?: Connection }
+  removeConnection: (id: string) => void
 }
 
 function blankProject(name = '새 전산실'): FloorProject {
@@ -74,9 +78,32 @@ function blankProject(name = '새 전산실'): FloorProject {
       { id: 'w-w', x1: 0, y1: 0, x2: 0, y2: 12 },
       { id: 'w-e', x1: 12, y1: 0, x2: 12, y2: 12 },
     ],
-    doors: [], columns: [], pdus: [], racks: [], devices: [], equips: [], assets: [],
+    doors: [], columns: [], pdus: [], racks: [], devices: [], equips: [], assets: [], connections: [],
     updatedAt: new Date().toISOString(),
   }
+}
+
+// 자산이 사라지거나(deleteAsset) 랙에서 빠질 때(removeDevice/removeRack) 그 자산이 걸린
+// 커넥션을 정리한다. 상대편 포트도 함께 비워줘야 "이미 사용중"으로 영구히 남지 않는다.
+function cascadeRemoveAssetConnections(s: { project: FloorProject | null }, assetId: string) {
+  if (!s.project) return
+  const toRemove = s.project.connections.filter(c => c.assetA === assetId || c.assetB === assetId)
+  if (!toRemove.length) return
+  for (const c of toRemove) {
+    const other = c.assetA === assetId ? { id: c.assetB, port: c.portB } : { id: c.assetA, port: c.portA }
+    const otherAsset = s.project.assets.find(a => a.id === other.id)
+    if (otherAsset?.portList?.[other.port]) otherAsset.portList[other.port].used = false
+  }
+  s.project.connections = s.project.connections.filter(c => c.assetA !== assetId && c.assetB !== assetId)
+}
+
+// 장비가 랙에서 빠질 때(제거/랙삭제) 연결된 자산을 미배치로 되돌리고 그 자산의 커넥션을 정리한다.
+function unmountDeviceCascade(s: { project: FloorProject | null }, deviceId: string) {
+  if (!s.project) return
+  const asset = s.project.assets.find(a => a.deviceId === deviceId)
+  if (!asset) return
+  asset.deviceId = null
+  cascadeRemoveAssetConnections(s, asset.id)
 }
 
 export const useProjectStore = create<ProjectState>()(
@@ -105,7 +132,13 @@ export const useProjectStore = create<ProjectState>()(
         seenIds.add(a.id)
         return a
       })
-      set(s => { s.project = { ...p, equips: p.equips ?? [], assets }; s.isDirty = s.isDirty || hadDup })
+      // portList 백필 (케이블링 기능 이전에 등록된 자산은 ports 개수만 있고 portList가 없음)
+      assets = assets.map(a => {
+        const count = a.ports ?? 0
+        if (!a.portList && count > 0) return { ...a, portList: generatePorts(count) }
+        return a
+      })
+      set(s => { s.project = { ...p, equips: p.equips ?? [], connections: p.connections ?? [], assets }; s.isDirty = s.isDirty || hadDup })
     },
 
     async newProject(name = '새 전산실') {
@@ -162,6 +195,8 @@ export const useProjectStore = create<ProjectState>()(
     updateRack: (id, patch) => set(s => { const i = s.project?.racks.findIndex(x => x.id === id); if (i != null && i >= 0) Object.assign(s.project!.racks[i], patch); s.isDirty = true }),
     removeRack: (id) => set(s => {
       if (!s.project) return
+      const removedDeviceIds = s.project.devices.filter(d => d.rackId === id).map(d => d.id)
+      removedDeviceIds.forEach(did => unmountDeviceCascade(s, did))
       s.project.racks = s.project.racks.filter(x => x.id !== id)
       s.project.devices = s.project.devices.filter(d => d.rackId !== id)
       s.isDirty = true
@@ -169,7 +204,12 @@ export const useProjectStore = create<ProjectState>()(
 
     addDevice: (d) => set(s => { s.project?.devices.push({ id: uid('dev'), ...d }); s.isDirty = true }),
     updateDevice: (id, patch) => set(s => { const i = s.project?.devices.findIndex(x => x.id === id); if (i != null && i >= 0) Object.assign(s.project!.devices[i], patch); s.isDirty = true }),
-    removeDevice: (id) => set(s => { if (s.project) s.project.devices = s.project.devices.filter(x => x.id !== id); s.isDirty = true }),
+    removeDevice: (id) => set(s => {
+      if (!s.project) return
+      unmountDeviceCascade(s, id)
+      s.project.devices = s.project.devices.filter(x => x.id !== id)
+      s.isDirty = true
+    }),
 
     addEquip: (e) => set(s => { s.project?.equips.push({ id: uid('equip'), ...e }); s.isDirty = true }),
     updateEquip: (id, patch) => set(s => { const i = s.project?.equips.findIndex(x => x.id === id); if (i != null && i >= 0) Object.assign(s.project!.equips[i], patch); s.isDirty = true }),
@@ -183,18 +223,71 @@ export const useProjectStore = create<ProjectState>()(
     }),
 
     addAsset: (data) => {
-      const asset: Asset = { id: uid('asset'), ...data }
+      const asset: Asset = { id: uid('asset'), ...data, portList: generatePorts(data.ports ?? 0) }
       set(s => { s.project?.assets.push(asset); s.isDirty = true })
       return asset
     },
-    updateAsset: (id, patch) => set(s => {
-      const a = s.project?.assets.find(x => x.id === id)
-      if (a) { Object.assign(a, patch); s.isDirty = true }
-    }),
+    updateAsset: (id, patch) => {
+      const project = get().project
+      const asset = project?.assets.find(a => a.id === id)
+      if (!asset) return { ok: true }
+      let finalPatch: Partial<Asset> = { ...patch }
+      if (patch.ports != null) {
+        const newCount = Number(patch.ports) || 0
+        const result = reconcilePortList(asset.portList, newCount)
+        if (!result.ok) return { ok: false, reason: result.reason }
+        finalPatch.portList = result.portList
+      }
+      set(s => {
+        const a = s.project?.assets.find(x => x.id === id)
+        if (a) { Object.assign(a, finalPatch); s.isDirty = true }
+      })
+      return { ok: true }
+    },
     deleteAsset: (id) => set(s => {
-      if (s.project) { s.project.assets = s.project.assets.filter(x => x.id !== id); s.isDirty = true }
+      if (!s.project) return
+      cascadeRemoveAssetConnections(s, id)
+      s.project.assets = s.project.assets.filter(x => x.id !== id)
+      s.isDirty = true
     }),
     getByDeviceId: (deviceId) => get().project?.assets.find(a => a.deviceId === deviceId),
+
+    // ── Cabling ──────────────────────────────────────────────
+    addConnection: (assetAId, portA, assetBId, portB, cableType) => {
+      const project = get().project
+      if (!project) return { ok: false, reason: '프로젝트가 없습니다' }
+      const assetA = project.assets.find(a => a.id === assetAId)
+      const assetB = project.assets.find(a => a.id === assetBId)
+      if (!assetA || !assetB) return { ok: false, reason: '자산을 찾을 수 없습니다' }
+      if (assetAId === assetBId && portA === portB) return { ok: false, reason: '같은 포트끼리는 연결할 수 없습니다' }
+      if (!isRackMounted(assetA, project.devices) || !isRackMounted(assetB, project.devices)) {
+        return { ok: false, reason: '랙에 배치된 자산만 케이블로 연결할 수 있습니다' }
+      }
+      const portObjA = assetA.portList?.[portA]
+      const portObjB = assetB.portList?.[portB]
+      if (!portObjA || !portObjB) return { ok: false, reason: '존재하지 않는 포트입니다' }
+      if (portObjA.used || portObjB.used) return { ok: false, reason: '이미 사용 중인 포트입니다' }
+      const deviceA = project.devices.find(d => d.id === assetA.deviceId)!
+      const deviceB = project.devices.find(d => d.id === assetB.deviceId)!
+      const length = calcCableLength(project, deviceA, deviceB)
+      const connection: Connection = { id: uid('conn'), assetA: assetAId, portA, assetB: assetBId, portB, cableType, ...length }
+      set(s => {
+        s.project?.connections.push(connection)
+        const a = s.project?.assets.find(x => x.id === assetAId); if (a?.portList?.[portA]) a.portList[portA].used = true
+        const b = s.project?.assets.find(x => x.id === assetBId); if (b?.portList?.[portB]) b.portList[portB].used = true
+        s.isDirty = true
+      })
+      return { ok: true, connection }
+    },
+    removeConnection: (id) => set(s => {
+      if (!s.project) return
+      const conn = s.project.connections.find(c => c.id === id)
+      if (!conn) return
+      const a = s.project.assets.find(x => x.id === conn.assetA); if (a?.portList?.[conn.portA]) a.portList[conn.portA].used = false
+      const b = s.project.assets.find(x => x.id === conn.assetB); if (b?.portList?.[conn.portB]) b.portList[conn.portB].used = false
+      s.project.connections = s.project.connections.filter(c => c.id !== id)
+      s.isDirty = true
+    }),
   }))
 )
 

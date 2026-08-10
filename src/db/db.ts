@@ -56,13 +56,15 @@ export async function importFromJson(json: string): Promise<FloorProject | null>
       devices: data.devices || [],
       equips: data.equips || [],
       assets: data.assets || [],
+      connections: data.connections || [],
       updatedAt: new Date().toISOString(),
     }
   } else if (data.version === 2 && data.project) {
-    project = { equips: [], assets: data.assets || [], ...data.project } as FloorProject
+    project = { equips: [], assets: data.assets || [], connections: [], ...data.project } as FloorProject
   } else if ((data.version === 3 || data.version === 4) && data.project) {
-    project = { equips: [], assets: [], ...data.project } as FloorProject
+    project = { equips: [], assets: [], connections: [], ...data.project } as FloorProject
   }
+  if (project) project.connections = project.connections ?? []
   if (project) await db.projects.put(project)
   // 라이브러리 복원 (v4)
   if (data.deviceLibrary?.length) await db.deviceLibrary.bulkPut(data.deviceLibrary)
@@ -121,6 +123,31 @@ export function importAssetsFromCSV(csv: string): Omit<import('@/types').Asset, 
       deviceId: obj.deviceId || null,
     }
   })
+}
+
+// ── 케이블 시트 CSV export ──────────────────────────────────
+const CABLE_HEADERS = [
+  'fromAsset', 'fromPort', 'toAsset', 'toPort', 'cableType',
+  'lengthM', 'wasteM', 'routed',
+]
+
+export function exportConnectionsToCSV(
+  connections: import('@/types').Connection[],
+  assets: import('@/types').Asset[],
+): string {
+  const escape = (v: unknown) => {
+    const s = String(v ?? '')
+    return s.includes(',') || s.includes('"') || s.includes('\n') ? `"${s.replace(/"/g, '""')}"` : s
+  }
+  const assetLabel = (id: string) => assets.find(a => a.id === id)?.assetNumber ?? id
+  const rows = [
+    CABLE_HEADERS.join(','),
+    ...connections.map(c => [
+      assetLabel(c.assetA), c.portA + 1, assetLabel(c.assetB), c.portB + 1, c.cableType,
+      (c.stockMm / 1000).toFixed(1), (c.wasteMm / 1000).toFixed(1), c.routed ? '배선' : '미배선',
+    ].map(escape).join(','))
+  ]
+  return rows.join('\r\n')
 }
 
 // ── 장비 라이브러리 CSV export / import ──────────────────────

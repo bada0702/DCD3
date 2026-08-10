@@ -125,7 +125,7 @@ function Row({ k, v }: { k: string; v: string | number }) {
 }
 
 export function Properties() {
-  const { project, selection, updateRack, updateWall, updateColumn, updateDoor, updatePdu, removeRack, removeWall, removeDoor, removeColumn, removePdu, updateEquip, removeEquip, openRackModal } = useProjectStore()
+  const { project, selection, updateRack, updateWall, updateColumn, updateDoor, updatePdu, removeRack, removeWall, removeDoor, removeColumn, removePdu, updateEquip, removeEquip, openRackModal, removeConnection } = useProjectStore()
   if (!project) return null
 
   const { type, id } = selection
@@ -229,7 +229,13 @@ export function Properties() {
 
         <button onClick={() => openRackModal(id)} style={btnPrimary}>장비 관리 열기</button>
         <button onClick={() => updateRack(id, { rotation: ((rack.rotation ?? 0) + 90) % 360 })} style={btnSec}>90° 회전</button>
-        <button onClick={() => { if (confirm('Rack을 삭제하시겠습니까?')) removeRack(id) }} style={btnDanger}>삭제</button>
+        <button onClick={() => {
+          const deviceIds = new Set(devices.map(d => d.id))
+          const linkedAssetIds = new Set(project.assets.filter(a => a.deviceId && deviceIds.has(a.deviceId)).map(a => a.id))
+          const connCount = project.connections.filter(c => linkedAssetIds.has(c.assetA) || linkedAssetIds.has(c.assetB)).length
+          const msg = connCount > 0 ? `Rack을 삭제하시겠습니까? 연결된 케이블 ${connCount}개도 함께 삭제됩니다.` : 'Rack을 삭제하시겠습니까?'
+          if (confirm(msg)) removeRack(id)
+        }} style={btnDanger}>삭제</button>
       </div>
     )
   }
@@ -380,6 +386,26 @@ export function Properties() {
           onChange={c => updateEquip(id, { color: c })} onReset={() => updateEquip(id, { color: undefined })}/>
         <button onClick={() => updateEquip(id, rotateEquipFlush(eq, project.walls))} style={btnSec}>90° 회전</button>
         <button onClick={() => { if (confirm(`${EQUIP_LABEL[eq.kind] ?? eq.kind}을 삭제하시겠습니까?`)) removeEquip(id) }} style={btnDanger}>삭제</button>
+      </div>
+    )
+  }
+
+  if (type === 'connection') {
+    const conn = project.connections.find(c => c.id === id)
+    if (!conn) return null
+    const assetLabel = (aid: string) => project.assets.find(a => a.id === aid)?.assetNumber ?? aid
+    return (
+      <div style={{ padding: 14, display: 'flex', flexDirection: 'column', gap: 10 }}>
+        <h6 style={{ fontSize: 11, color: '#6b7280', letterSpacing: '.06em' }}>케이블 연결</h6>
+        <div style={{ display: 'grid', gridTemplateColumns: 'auto 1fr', gap: '3px 10px' }}>
+          <Row k="A" v={`${assetLabel(conn.assetA)} #${conn.portA + 1}`}/>
+          <Row k="B" v={`${assetLabel(conn.assetB)} #${conn.portB + 1}`}/>
+          <Row k="타입" v={conn.cableType}/>
+          <Row k="길이" v={`${(conn.stockMm / 1000).toFixed(1)}m`}/>
+          <Row k="낭비" v={`${(conn.wasteMm / 1000).toFixed(1)}m`}/>
+          <Row k="배선" v={conn.routed ? '트레이 라우팅됨' : '⚠ 미배선(직선 폴백)'}/>
+        </div>
+        <button onClick={() => removeConnection(id)} style={btnDanger}>연결 삭제</button>
       </div>
     )
   }

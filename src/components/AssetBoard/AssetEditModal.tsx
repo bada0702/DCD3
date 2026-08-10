@@ -84,7 +84,8 @@ export function AssetEditModal({ initial, presetSpec, onClose }: {
       ports:   form.ports   != null && String(form.ports)   !== '' ? Number(form.ports)   || undefined : undefined,
     }
     if (initial) {
-      await updateAsset(initial.id, numericForm as Partial<Asset>)
+      const result = updateAsset(initial.id, numericForm as Partial<Asset>)
+      if (!result.ok) return alert(result.reason ?? '포트 수를 줄일 수 없습니다.')
     } else {
       await addAsset({ ...numericForm, deviceId: numericForm.deviceId ?? null } as Omit<Asset,'id'>)
     }
@@ -182,7 +183,14 @@ export function AssetEditModal({ initial, presetSpec, onClose }: {
               { label:'포트 수', field:'ports' as keyof Asset },
             ].map(({ label, field }) => (
               <div key={field} style={{ display:'flex', flexDirection:'column', gap:2 }}>
-                <label style={{ fontSize:10, color:'#9ca3af' }}>{label}</label>
+                <label style={{ fontSize:10, color:'#9ca3af' }}>
+                  {label}
+                  {field === 'ports' && initial?.portList && (
+                    <span style={{ marginLeft: 4, color: '#2563eb' }}>
+                      ({initial.portList.filter(p => p.used).length}/{initial.portList.length} 사용중)
+                    </span>
+                  )}
+                </label>
                 <input value={String(form[field]??'')} onChange={set(field)} readOnly={!!selectedSpec}
                   style={{ ...inp, fontSize:12, padding:'4px 6px', background: selectedSpec ? '#f0f7ff' : '#fff', cursor: selectedSpec ? 'default' : 'text' }}/>
               </div>

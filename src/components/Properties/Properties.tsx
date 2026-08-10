@@ -1,6 +1,44 @@
+import { useState, useEffect } from 'react'
 import { useProjectStore } from '@/store/projectStore'
 import { TILE_MM, calcCap, clamp } from '@/lib/utils'
-import type { RackType, DoorType } from '@/types'
+import type { RackType, DoorType, Wall, FloorEquip } from '@/types'
+
+// 90° 회전 시 이미 붙어있던 벽에서 떨어지지 않도록, 회전 전 맞닿아 있던 벽을 찾아
+// 회전 후에도 같은 벽에 계속 붙어 있도록 x/y를 보정한다.
+const WALL_SNAP = 0.6
+function rotateEquipFlush(eq: FloorEquip, walls: Wall[]): Partial<FloorEquip> {
+  const cx = eq.x + eq.w / 2, cy = eq.y + eq.h / 2
+  const oldSwapped = (((eq.rotation % 180) + 180) % 180) === 90
+  const oldW = oldSwapped ? eq.h : eq.w, oldH = oldSwapped ? eq.w : eq.h
+  const oldBox = { x: cx - oldW / 2, y: cy - oldH / 2, w: oldW, h: oldH }
+
+  let flush: { axis: 'x' | 'y'; edge: 'min' | 'max'; coord: number } | null = null
+  for (const w of walls) {
+    const hor = Math.abs(w.y2 - w.y1) < 0.05
+    const ver = Math.abs(w.x2 - w.x1) < 0.05
+    if (hor) {
+      if (Math.abs(oldBox.y - w.y1) < WALL_SNAP) { flush = { axis: 'y', edge: 'min', coord: w.y1 }; break }
+      if (Math.abs(oldBox.y + oldBox.h - w.y1) < WALL_SNAP) { flush = { axis: 'y', edge: 'max', coord: w.y1 }; break }
+    }
+    if (ver) {
+      if (Math.abs(oldBox.x - w.x1) < WALL_SNAP) { flush = { axis: 'x', edge: 'min', coord: w.x1 }; break }
+      if (Math.abs(oldBox.x + oldBox.w - w.x1) < WALL_SNAP) { flush = { axis: 'x', edge: 'max', coord: w.x1 }; break }
+    }
+  }
+
+  const rotation = (eq.rotation + 90) % 360
+  if (!flush) return { rotation }
+
+  const newSwapped = (((rotation % 180) + 180) % 180) === 90
+  const newW = newSwapped ? eq.h : eq.w, newH = newSwapped ? eq.w : eq.h
+
+  if (flush.axis === 'y') {
+    const newBoxY = flush.edge === 'min' ? flush.coord : flush.coord - newH
+    return { rotation, y: Math.round((newBoxY + newH / 2 - eq.h / 2) * 2) / 2 }
+  }
+  const newBoxX = flush.edge === 'min' ? flush.coord : flush.coord - newW
+  return { rotation, x: Math.round((newBoxX + newW / 2 - eq.w / 2) * 2) / 2 }
+}
 
 const DOOR_TYPES: DoorType[] = ['유리문', '철문', '나무문']
 
@@ -8,6 +46,64 @@ const EQUIP_LABEL: Record<string, string> = { CRAC:'항온항습기', UPS:'UPS',
 
 const RACK_TYPES: RackType[] = ['서버랙', '네트워크랙', '통신랙', '오픈랙']
 const RACK_U_OPTIONS = [12, 18, 24, 27, 30, 36, 40, 42, 44, 45, 46, 47, 48, 52]
+
+const RACK_DEFAULT_COLOR: Record<string, string> = { 서버랙: '#1e3a52', 네트워크랙: '#1a3d2a', 통신랙: '#3a2a52', 오픈랙: '#4a3a20' }
+const DOOR_DEFAULT_COLOR: Record<string, string> = { 유리문: '#dbeafe', 철문: '#d1d5db', 나무문: '#d4a574' }
+const EQUIP_DEFAULT_COLOR: Record<string, string> = {
+  CRAC: '#bfdbfe', UPS: '#fef08a', CABLE_TRAY: '#d1fae5', PDU: '#fde8d0',
+  FIRE_SUPPRESSION: '#fee2e2', DESK: '#fef9c3', WALL_TV: '#e0e7ff',
+}
+
+function hexToRgb(hex: string): { r: number; g: number; b: number } | null {
+  const m = /^#?([0-9a-f]{6})$/i.exec(hex.trim())
+  if (!m) return null
+  const n = parseInt(m[1], 16)
+  return { r: (n >> 16) & 255, g: (n >> 8) & 255, b: n & 255 }
+}
+function rgbToHex(r: number, g: number, b: number): string {
+  const c = (v: number) => clamp(Math.round(v), 0, 255).toString(16).padStart(2, '0')
+  return `#${c(r)}${c(g)}${c(b)}`
+}
+
+function ColorField({ value, defaultColor, onChange, onReset }: { value?: string; defaultColor: string; onChange: (c: string) => void; onReset: () => void }) {
+  const current = value ?? defaultColor
+  const rgb = hexToRgb(current) ?? { r: 0, g: 0, b: 0 }
+  const [hexInput, setHexInput] = useState(current)
+  useEffect(() => { setHexInput(current) }, [current])
+
+  return (
+    <div>
+      <div style={lbl}>색상</div>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+        <input type="color" value={current} onChange={e => onChange(e.target.value)}
+          style={{ width: 32, height: 28, padding: 0, border: '1px solid #d1d5db', borderRadius: 4, cursor: 'pointer' }}/>
+        <input value={hexInput} onChange={e => {
+          const v = e.target.value
+          setHexInput(v)
+          const parsed = hexToRgb(v)
+          if (parsed) onChange(rgbToHex(parsed.r, parsed.g, parsed.b))
+        }} onBlur={() => { if (!hexToRgb(hexInput)) setHexInput(current) }}
+          onKeyDown={e => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur() }}
+          placeholder="#rrggbb"
+          style={{ flex: 1, minWidth: 0, padding: '5px 7px', border: '1px solid #d1d5db', borderRadius: 4, fontSize: 12, boxSizing: 'border-box' }}/>
+        {value && <button onClick={onReset} style={{ padding: '4px 8px', fontSize: 11, border: '1px solid #d1d5db', borderRadius: 4, cursor: 'pointer', background: '#f9fafb' }}>초기화</button>}
+      </div>
+      <div style={{ display: 'flex', gap: 4, marginTop: 4 }}>
+        {(['r', 'g', 'b'] as const).map(ch => (
+          <label key={ch} style={{ flex: 1, display: 'flex', alignItems: 'center', gap: 3 }}>
+            <span style={{ fontSize: 10, color: '#9ca3af', textTransform: 'uppercase' }}>{ch}</span>
+            <input type="number" min={0} max={255} value={rgb[ch]}
+              onChange={e => {
+                const n = clamp(+e.target.value || 0, 0, 255)
+                onChange(rgbToHex(ch === 'r' ? n : rgb.r, ch === 'g' ? n : rgb.g, ch === 'b' ? n : rgb.b))
+              }}
+              style={{ width: 0, flex: 1, padding: '4px 5px', border: '1px solid #d1d5db', borderRadius: 4, fontSize: 11, boxSizing: 'border-box' }}/>
+          </label>
+        ))}
+      </div>
+    </div>
+  )
+}
 
 function Bar({ label, used, total, color }: { label: string; used: number; total: number; color: string }) {
   const pct = total ? clamp(Math.round(used / total * 100), 0, 100) : 0
@@ -29,7 +125,7 @@ function Row({ k, v }: { k: string; v: string | number }) {
 }
 
 export function Properties() {
-  const { project, selection, updateRack, updateColumn, updateDoor, updatePdu, removeRack, removeWall, removeDoor, removeColumn, removePdu, updateEquip, removeEquip, openRackModal } = useProjectStore()
+  const { project, selection, updateRack, updateWall, updateColumn, updateDoor, updatePdu, removeRack, removeWall, removeDoor, removeColumn, removePdu, updateEquip, removeEquip, openRackModal } = useProjectStore()
   if (!project) return null
 
   const { type, id } = selection
@@ -117,6 +213,9 @@ export function Properties() {
             style={{ width: '100%', padding: '4px 8px', border: '1px solid #d1d5db', borderRadius: 4, fontSize: 12, boxSizing: 'border-box' }}/>
         </div>
 
+        <ColorField value={rack.color} defaultColor={RACK_DEFAULT_COLOR[rack.rackType ?? '서버랙']}
+          onChange={c => updateRack(id, { color: c })} onReset={() => updateRack(id, { color: undefined })}/>
+
         {/* 정보 */}
         <div style={{ display: 'grid', gridTemplateColumns: 'auto 1fr', gap: '3px 10px' }}>
           <Row k="위치" v={`(${rack.x}, ${rack.y})`}/>
@@ -146,6 +245,8 @@ export function Properties() {
           <Row k="길이" v={`${len}mm`}/>
           <Row k="힌트" v="끝점 드래그로 조절"/>
         </div>
+        <ColorField value={wall.color} defaultColor="#9ca3af"
+          onChange={c => updateWall(id, { color: c })} onReset={() => updateWall(id, { color: undefined })}/>
         <button onClick={() => { if (confirm('벽을 삭제하시겠습니까?')) removeWall(id) }} style={btnDanger}>삭제</button>
       </div>
     )
@@ -176,6 +277,8 @@ export function Properties() {
             ))}
           </div>
         </div>
+        <ColorField value={door.color} defaultColor={DOOR_DEFAULT_COLOR[door.doorType ?? '유리문']}
+          onChange={c => updateDoor(id, { color: c })} onReset={() => updateDoor(id, { color: undefined })}/>
         <button onClick={() => updateDoor(id, { rotation: (rot + 90) % 360 })} style={btnSec}>90° 회전</button>
         <button onClick={() => removeDoor(id)} style={btnDanger}>삭제</button>
       </div>
@@ -192,6 +295,8 @@ export function Properties() {
           <Row k="크기" v={`${Math.round(col.size * TILE_MM)}mm`}/>
           <Row k="힌트" v="모서리 드래그로 조절"/>
         </div>
+        <ColorField value={col.color} defaultColor="#9ca3af"
+          onChange={c => updateColumn(id, { color: c })} onReset={() => updateColumn(id, { color: undefined })}/>
         <button onClick={() => removeColumn(id)} style={btnDanger}>삭제</button>
       </div>
     )
@@ -271,7 +376,9 @@ export function Properties() {
             <button onClick={() => updateEquip(id, { h: Math.round(clamp(eq.h + 0.5, 0.5, 8) * 2) / 2 })} style={stepBtn}>＋</button>
           </div>
         </div>
-        <button onClick={() => updateEquip(id, { w: eq.h, h: eq.w, rotation: (eq.rotation + 90) % 360 })} style={btnSec}>90° 회전</button>
+        <ColorField value={eq.color} defaultColor={EQUIP_DEFAULT_COLOR[eq.kind] ?? '#f3f4f6'}
+          onChange={c => updateEquip(id, { color: c })} onReset={() => updateEquip(id, { color: undefined })}/>
+        <button onClick={() => updateEquip(id, rotateEquipFlush(eq, project.walls))} style={btnSec}>90° 회전</button>
         <button onClick={() => { if (confirm(`${EQUIP_LABEL[eq.kind] ?? eq.kind}을 삭제하시겠습니까?`)) removeEquip(id) }} style={btnDanger}>삭제</button>
       </div>
     )

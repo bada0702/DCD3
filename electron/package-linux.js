@@ -1,12 +1,12 @@
 /**
- * electron-builder 없이 직접 Windows 포터블 앱을 만드는 스크립트
+ * electron-builder 없이 직접 Linux 포터블 앱을 만드는 스크립트
  */
 const fs = require('fs')
 const path = require('path')
 
 const ROOT = path.resolve(__dirname, '..')
 const ELECTRON_DIR = path.join(ROOT, 'node_modules', 'electron', 'dist')
-const OUT = path.join(ROOT, 'out', 'win-unpacked')
+const OUT = path.join(ROOT, 'out', 'linux-unpacked')
 const RESOURCES = path.join(OUT, 'resources', 'app')
 
 function copyDir(src, dest) {
@@ -29,9 +29,11 @@ fs.mkdirSync(OUT, { recursive: true })
 for (const entry of fs.readdirSync(ELECTRON_DIR, { withFileTypes: true })) {
   const s = path.join(ELECTRON_DIR, entry.name)
   const d = path.join(OUT, entry.name)
-  if (entry.name === 'electron.exe') {
+  if (entry.name === 'electron') {
     // 앱 이름으로 복사
-    fs.copyFileSync(s, path.join(OUT, 'DataCenter Designer 3D.exe'))
+    const target = path.join(OUT, 'datacenter-designer-3d')
+    fs.copyFileSync(s, target)
+    fs.chmodSync(target, 0o755)
   } else if (entry.isDirectory()) {
     copyDir(s, d)
   } else {
@@ -57,4 +59,4 @@ copyDir(path.join(ROOT, 'dist'), path.join(RESOURCES, 'dist'))
 copyDir(path.join(ROOT, 'dist-electron'), path.join(RESOURCES, 'dist-electron'))
 
 console.log('✅ 빌드 완료:', OUT)
-console.log('   실행: out\\win-unpacked\\DataCenter Designer 3D.exe')
+console.log('   실행: out/linux-unpacked/datacenter-designer-3d')

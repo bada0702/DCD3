@@ -97,7 +97,15 @@ export const useProjectStore = create<ProjectState>()(
         const oldAssets = await db.assets.toArray()
         if (oldAssets.length > 0) { assets = oldAssets }
       }
-      set(s => { s.project = { ...p, equips: p.equips ?? [], assets }; s.isDirty = false })
+      // id 충돌 자산 복구 (과거 타임스탬프 전용 id 생성 시절 CSV 대량 가져오기로 중복 발생분)
+      const seenIds = new Set<string>()
+      let hadDup = false
+      assets = assets.map(a => {
+        if (seenIds.has(a.id)) { hadDup = true; a = { ...a, id: uid('asset') } }
+        seenIds.add(a.id)
+        return a
+      })
+      set(s => { s.project = { ...p, equips: p.equips ?? [], assets }; s.isDirty = s.isDirty || hadDup })
     },
 
     async newProject(name = '새 전산실') {
@@ -175,7 +183,7 @@ export const useProjectStore = create<ProjectState>()(
     }),
 
     addAsset: (data) => {
-      const asset: Asset = { id: 'asset-' + Date.now().toString(36), ...data }
+      const asset: Asset = { id: uid('asset'), ...data }
       set(s => { s.project?.assets.push(asset); s.isDirty = true })
       return asset
     },

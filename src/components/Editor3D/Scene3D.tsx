@@ -4,7 +4,7 @@ import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js'
 import { useProjectStore } from '@/store/projectStore'
 import { db } from '@/db/db'
 import { useLiveQuery } from 'dexie-react-hooks'
-import type { Rack, Device, Door } from '@/types'
+import type { Rack, Device, Door, Wall } from '@/types'
 
 const CAT_HEX: Record<string, number> = {
   Server: 0x2e5980, Network: 0x1a5c4a, Storage: 0x5a4a6e,
@@ -203,9 +203,10 @@ function Scene3D({ onRackDblClick }, ref) {
     dg.add(grid)
 
     // Walls — 문 위치는 개구부로 분할
-    const wallMat = new THREE.MeshStandardMaterial({ color: 0xb0b0b0, roughness: 0.85 })
+    const wallMatFor = (w: Wall) => new THREE.MeshStandardMaterial({ color: w.color ?? 0xb0b0b0, roughness: 0.85 })
     const doorFrameMat = new THREE.MeshStandardMaterial({ color: 0x888888, roughness: 0.7 })
-    const getDoorMat = (doorType?: string) => {
+    const getDoorMat = (doorType?: string, color?: string) => {
+      if (color) return new THREE.MeshStandardMaterial({ color, roughness: 0.5, metalness: 0.2 })
       if (doorType === '철문') return new THREE.MeshStandardMaterial({ color: 0x9ca3af, roughness: 0.4, metalness: 0.8 })
       if (doorType === '나무문') return new THREE.MeshStandardMaterial({ color: 0x92400e, roughness: 0.9, metalness: 0.0 })
       return new THREE.MeshStandardMaterial({ color: 0x8ab4c8, transparent: true, opacity: 0.45, roughness: 0.1, metalness: 0.2 })
@@ -215,6 +216,7 @@ function Scene3D({ onRackDblClick }, ref) {
     walls.forEach(w => {
       const len = Math.hypot(w.x2 - w.x1, w.y2 - w.y1)
       if (len < 0.01) return
+      const wallMat = wallMatFor(w)
       const angle = -Math.atan2(w.y2 - w.y1, w.x2 - w.x1)
       const cx = (w.x1 + w.x2) / 2, cz = (w.y1 + w.y2) / 2
 
@@ -285,7 +287,7 @@ function Scene3D({ onRackDblClick }, ref) {
               const nmx = w.x1 + dt * (w.x2 - w.x1), nmz = w.y1 + dt * (w.y2 - w.y1)
               return Math.hypot(nmx - mx, nmz - mz) < segLen / 2 + 0.1
             })
-            const doorPanel = new THREE.Mesh(new THREE.BoxGeometry(segLen - 0.05, DOOR_H - 0.05, 0.04), getDoorMat(matchedDoor?.doorType))
+            const doorPanel = new THREE.Mesh(new THREE.BoxGeometry(segLen - 0.05, DOOR_H - 0.05, 0.04), getDoorMat(matchedDoor?.doorType, matchedDoor?.color))
             doorPanel.position.set(mx, DOOR_H / 2, mz)
             doorPanel.rotation.y = angle
             dg.add(doorPanel)
@@ -312,7 +314,7 @@ function Scene3D({ onRackDblClick }, ref) {
       if (matchedDoorIds.has(d.id)) return  // 벽 분할로 이미 처리됨
       const dmx = d.x + d.w / 2, dmz = d.y + d.h / 2
       const rot2 = d.rotation ? -d.rotation * Math.PI / 180 : 0
-      const panel = new THREE.Mesh(new THREE.BoxGeometry(d.w - 0.05, DOOR_H - 0.05, 0.04), getDoorMat(d.doorType))
+      const panel = new THREE.Mesh(new THREE.BoxGeometry(d.w - 0.05, DOOR_H - 0.05, 0.04), getDoorMat(d.doorType, d.color))
       panel.position.set(dmx, DOOR_H / 2, dmz)
       panel.rotation.y = rot2
       dg.add(panel)
@@ -325,8 +327,8 @@ function Scene3D({ onRackDblClick }, ref) {
     })
 
     // Columns
-    const colMat = new THREE.MeshStandardMaterial({ color: 0xa0a0a4 })
     columns.forEach(c => {
+      const colMat = new THREE.MeshStandardMaterial({ color: c.color ?? 0xa0a0a4 })
       const mesh = new THREE.Mesh(new THREE.BoxGeometry(c.size, 3.2, c.size), colMat)
       mesh.position.set(c.x + c.size / 2, 1.6, c.y + c.size / 2)
       mesh.castShadow = true
@@ -355,8 +357,8 @@ function Scene3D({ onRackDblClick }, ref) {
       CRAC:             { color: 0x60a5fa, h: 2.0 },
       UPS:              { color: 0xfde047, h: 1.8 },
       CABLE_TRAY:       { color: 0x6ee7b7, h: 0.12 },
-      PDU:              { color: 0xe8d5b0, h: 2.2 },
-      FIRE_SUPPRESSION: { color: 0xfca5a5, h: 1.2, yOffset: 0 },
+      PDU:              { color: 0xe8d5b0, h: 1.2, yOffset: 1.2 },
+      FIRE_SUPPRESSION: { color: 0xfca5a5, h: 2.2, yOffset: 0 },
       DESK:             { color: 0xfef08a, h: 0.75, yOffset: 0 },
       WALL_TV:          { color: 0x1e1e2e, h: 0.9, depth: 0.15, yOffset: 1.2 },
     }
@@ -364,17 +366,53 @@ function Scene3D({ onRackDblClick }, ref) {
       const cfg = EQUIP_3D[eq.kind] ?? { color: 0x888888, h: 1.0, yOffset: 0 }
       const isCable = eq.kind === 'CABLE_TRAY'
       const isWallTV = eq.kind === 'WALL_TV'
+      const isDesk = eq.kind === 'DESK'
       const yOffset = cfg.yOffset ?? 0
       const yBase = isCable ? (eq.cablePath === 'underfloor' ? -0.727 : 3.2) : yOffset
+
+      if (isDesk) {
+        // 상판 + 다리 4개로 구성된 실제 책상 형태
+        const topW = eq.w * 0.9, topD = eq.h * 0.9
+        const topThick = 0.04
+        const legSize = 0.05
+        const legH = cfg.h - topThick
+        const mat = new THREE.MeshStandardMaterial({ color: eq.color ?? cfg.color })
+        const edgeMat = new THREE.LineBasicMaterial({ color: 0x9c8a52 })
+        const group = new THREE.Group()
+
+        const topGeo = new THREE.BoxGeometry(topW, topThick, topD)
+        const top = new THREE.Mesh(topGeo, mat)
+        top.position.y = legH + topThick / 2
+        top.castShadow = true
+        top.add(new THREE.LineSegments(new THREE.EdgesGeometry(topGeo), edgeMat))
+        group.add(top)
+
+        const legGeo = new THREE.BoxGeometry(legSize, legH, legSize)
+        const lx = topW / 2 - legSize / 2 - 0.02
+        const lz = topD / 2 - legSize / 2 - 0.02
+        ;([[-lx, -lz], [lx, -lz], [-lx, lz], [lx, lz]] as const).forEach(([dx, dz]) => {
+          const leg = new THREE.Mesh(legGeo, mat)
+          leg.position.set(dx, legH / 2, dz)
+          leg.castShadow = true
+          leg.add(new THREE.LineSegments(new THREE.EdgesGeometry(legGeo), edgeMat))
+          group.add(leg)
+        })
+
+        group.position.set(eq.x + eq.w / 2, yBase, eq.y + eq.h / 2)
+        if (eq.rotation) group.rotation.y = -eq.rotation * Math.PI / 180
+        dg.add(group)
+        return
+      }
+
       // WALL_TV: 가로(eq.w) × 세로높이(16:9비율) × 얇은깊이(cfg.depth)
       const geoW = eq.w * 0.9
       const geoH = isWallTV ? eq.w * 0.9 * (9 / 16) : cfg.h
       const tvDepth = cfg.depth ?? 0.15
       const geoD = isWallTV ? tvDepth : eq.h * 0.9
       const geo = new THREE.BoxGeometry(geoW, geoH, geoD)
-      const mat = new THREE.MeshStandardMaterial({ color: cfg.color, transparent: isCable, opacity: isCable ? 0.6 : 1 })
+      const mat = new THREE.MeshStandardMaterial({ color: eq.color ?? cfg.color, transparent: isCable, opacity: isCable ? 0.6 : 1 })
       const mesh = new THREE.Mesh(geo, mat)
-      mesh.position.set(eq.x + eq.w / 2, yBase + geoH / 2, eq.y + (isWallTV ? tvDepth / 2 : eq.h / 2))
+      mesh.position.set(eq.x + eq.w / 2, yBase + geoH / 2, eq.y + eq.h / 2)
       if (eq.rotation) mesh.rotation.y = -eq.rotation * Math.PI / 180
       mesh.castShadow = !isCable
       mesh.add(new THREE.LineSegments(new THREE.EdgesGeometry(geo), new THREE.LineBasicMaterial({ color: 0x374151 })))
@@ -396,10 +434,12 @@ function Scene3D({ onRackDblClick }, ref) {
         '오픈랙':   { panel: 0x4a3a20, edge: 0xccaa44, emissive: 0x120e04 },
       }
       const rc = RACK_COLORS[rack.rackType ?? '서버랙'] ?? RACK_COLORS['서버랙']
-      const panelColor = isSel ? 0x4a7ab5 : rc.panel
-      const edgeColor = isSel ? 0x88bbff : rc.edge
+      const custom = rack.color ? new THREE.Color(rack.color) : null
+      const panelColor = isSel ? 0x4a7ab5 : custom ? custom.getHex() : rc.panel
+      const edgeColor = isSel ? 0x88bbff : custom ? custom.clone().offsetHSL(0, 0, 0.2).getHex() : rc.edge
+      const emissiveColor = isSel ? 0x4070a0 : custom ? custom.clone().multiplyScalar(0.15).getHex() : rc.emissive
 
-      const panelMat = new THREE.MeshStandardMaterial({ color: panelColor, emissive: isSel ? 0x4070a0 : rc.emissive, emissiveIntensity: 0.15 })
+      const panelMat = new THREE.MeshStandardMaterial({ color: panelColor, emissive: emissiveColor, emissiveIntensity: 0.15 })
 
       // Rack frame: left side panel, right side panel, top, bottom (앞뒤 없음)
       const sideT = 0.04  // panel thickness

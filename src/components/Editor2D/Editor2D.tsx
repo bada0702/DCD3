@@ -1,4 +1,5 @@
 import { useRef, useState, useCallback, useEffect, forwardRef, useImperativeHandle } from 'react'
+import { MousePointer2, ZoomIn, ZoomOut, ChevronDown } from 'lucide-react'
 import { useProjectStore } from '@/store/projectStore'
 import { TILE, TILE_MM, clamp, snap, snapHalf, calcCap, CAT_COLOR } from '@/lib/utils'
 import type { EditTool, SelectType, Wall, Rack, Pdu, EquipKind } from '@/types'
@@ -6,6 +7,7 @@ import type { EditTool, SelectType, Wall, Rack, Pdu, EquipKind } from '@/types'
 const TOOL_LABELS: Record<string, string> = {
   wall: '벽', door: '문', column: '기둥', rack: 'Rack', pdu: '분전반', equip: '설비'
 }
+const ZOOM_MIN = 0.5, ZOOM_MAX = 2.5, ZOOM_STEP = 0.25
 
 const EQUIP_COLOR: Record<EquipKind, string> = {
   CRAC: '#bfdbfe',
@@ -20,6 +22,16 @@ const EQUIP_LABEL: Record<EquipKind, string> = {
   CRAC: '항온항습기', UPS: 'UPS', CABLE_TRAY: '통신배관', PDU: '분전반',
   FIRE_SUPPRESSION: '소화설비', DESK: '책상', WALL_TV: '벽걸이TV',
 }
+const EQUIP_OPTIONS: Array<{ kind: EquipKind; label: string; w: number; h: number; cablePath?: 'overhead' | 'underfloor' }> = [
+  { kind: 'CRAC',             label: '항온항습기 (CRAC)',   w: 2,   h: 1   },
+  { kind: 'UPS',              label: 'UPS 장치',            w: 1.5, h: 1.5 },
+  { kind: 'PDU',              label: '분전반 (PDU)',        w: 0.6, h: 1   },
+  { kind: 'CABLE_TRAY',       label: '통신배관 — 상단',     cablePath: 'overhead',   w: 1, h: 4 },
+  { kind: 'CABLE_TRAY',       label: '통신배관 — 바닥하부', cablePath: 'underfloor', w: 1, h: 4 },
+  { kind: 'FIRE_SUPPRESSION', label: '소화설비',    w: 1, h: 1 },
+  { kind: 'DESK',             label: '책상',        w: 2, h: 1 },
+  { kind: 'WALL_TV',          label: '벽걸이TV',    w: 2, h: 0.2 },
+]
 
 export const Editor2D = forwardRef<SVGSVGElement>(function Editor2D(_, ref) {
   const {
@@ -49,6 +61,7 @@ export const Editor2D = forwardRef<SVGSVGElement>(function Editor2D(_, ref) {
   const equipDrag = useRef<{ id: string; moved: boolean; startX: number; startY: number; ox: number; oy: number } | null>(null)
   const equipResizeDrag = useRef<{ id: string; axis: 'w' | 'h'; startX: number; startY: number; w0: number; h0: number } | null>(null)
   const [equipPickOpen, setEquipPickOpen] = useState(false)
+  const [zoom, setZoom] = useState(1)
   const pduDrag = useRef<{ id: string; moved: boolean; startX: number; startY: number; ox: number; oy: number } | null>(null)
   const pduResizeDrag = useRef<{ pduId: string; axis: 'w' | 'h'; startX: number; startY: number; w0: number; h0: number } | null>(null)
   const rackResizeDrag = useRef<{ rackId: string; axis: 'w' | 'd'; startX: number; startY: number; startW: number; startD: number } | null>(null)
@@ -59,7 +72,8 @@ export const Editor2D = forwardRef<SVGSVGElement>(function Editor2D(_, ref) {
   if (!project) return <div style={{ padding: 40, opacity: .5 }}>프로젝트를 로드 중…</div>
 
   const { floorCols, floorRows, walls, doors, columns, pdus, racks, devices, equips } = project
-  const svgW = floorCols * TILE, svgH = floorRows * TILE
+  const Z = TILE * zoom
+  const svgW = floorCols * Z, svgH = floorRows * Z
 
   function svgPt(e: React.MouseEvent | MouseEvent) {
     const svg = svgRef.current!
@@ -67,7 +81,7 @@ export const Editor2D = forwardRef<SVGSVGElement>(function Editor2D(_, ref) {
     pt.x = e.clientX
     pt.y = e.clientY
     const svgP = pt.matrixTransform(svg.getScreenCTM()!.inverse())
-    return { x: svgP.x / TILE, y: svgP.y / TILE }
+    return { x: svgP.x / Z, y: svgP.y / Z }
   }
 
   function snapWall(x: number, y: number) {
@@ -113,15 +127,15 @@ export const Editor2D = forwardRef<SVGSVGElement>(function Editor2D(_, ref) {
     if (doorDrag.current) {
       const { id, startX, startY, ox, oy } = doorDrag.current
       doorDrag.current.moved = true
-      const dx = (e.clientX - startX) / TILE, dy = (e.clientY - startY) / TILE
+      const dx = (e.clientX - startX) / Z, dy = (e.clientY - startY) / Z
       updateDoor(id, { x: Math.max(0, ox + dx), y: Math.max(0, oy + dy) })
       return
     }
     if (doorResizeDrag.current) {
       const { doorId, end, startX, startY, startX0, startY0, startW0, rotation } = doorResizeDrag.current
       const rad = (rotation * Math.PI) / 180
-      const rawDx = (e.clientX - startX) / TILE
-      const rawDy = (e.clientY - startY) / TILE
+      const rawDx = (e.clientX - startX) / Z
+      const rawDy = (e.clientY - startY) / Z
       // 문 방향으로 투영
       const delta = rawDx * Math.cos(rad) + rawDy * Math.sin(rad)
       if (end === 'left') {
@@ -136,41 +150,43 @@ export const Editor2D = forwardRef<SVGSVGElement>(function Editor2D(_, ref) {
     }
     if (equipResizeDrag.current) {
       const { id, axis, startX, startY, w0, h0 } = equipResizeDrag.current
-      const dx = (e.clientX - startX) / TILE, dy = (e.clientY - startY) / TILE
+      const dx = (e.clientX - startX) / Z, dy = (e.clientY - startY) / Z
       if (axis === 'w') updateEquip(id, { w: Math.round(clamp(w0 + dx, 0.5, 12) * 2) / 2 })
       else              updateEquip(id, { h: Math.round(clamp(h0 + dy, 0.5, 12) * 2) / 2 })
       return
     }
     if (equipDrag.current) {
       const { id, startX, startY, ox, oy } = equipDrag.current
-      const dx = (e.clientX - startX) / TILE, dy = (e.clientY - startY) / TILE
+      const dx = (e.clientX - startX) / Z, dy = (e.clientY - startY) / Z
       if (Math.abs(dx) > 0.05 || Math.abs(dy) > 0.05) equipDrag.current!.moved = true
-      updateEquip(id, { x: Math.round(clamp(ox + dx, 0, floorCols - 0.5) * 2) / 2, y: Math.round(clamp(oy + dy, 0, floorRows - 0.5) * 2) / 2 })
+      const eq = equips.find(x => x.id === id)
+      const maxX = Math.max(0, floorCols - (eq?.w ?? 0.5)), maxY = Math.max(0, floorRows - (eq?.h ?? 0.5))
+      updateEquip(id, { x: Math.round(clamp(ox + dx, 0, maxX) * 2) / 2, y: Math.round(clamp(oy + dy, 0, maxY) * 2) / 2 })
       return
     }
     if (colDrag.current) {
       const { id, startX, startY, ox, oy } = colDrag.current
-      const dx = (e.clientX - startX) / TILE, dy = (e.clientY - startY) / TILE
+      const dx = (e.clientX - startX) / Z, dy = (e.clientY - startY) / Z
       updateColumn(id, { x: Math.round(clamp(ox + dx, 0, floorCols - 0.25) * 4) / 4, y: Math.round(clamp(oy + dy, 0, floorRows - 0.25) * 4) / 4 })
       return
     }
     if (colResizeDrag.current) {
       const { colId, startX, startY, size0 } = colResizeDrag.current
-      const dx = (e.clientX - startX) / TILE, dy = (e.clientY - startY) / TILE
+      const dx = (e.clientX - startX) / Z, dy = (e.clientY - startY) / Z
       const ns = Math.round(clamp(size0 + Math.max(dx, dy), 0.25, 3) * 4) / 4
       updateColumn(colId, { size: ns })
       return
     }
     if (pduResizeDrag.current) {
       const { pduId, axis, startX, startY, w0, h0 } = pduResizeDrag.current
-      const dx = (e.clientX - startX) / TILE, dy = (e.clientY - startY) / TILE
+      const dx = (e.clientX - startX) / Z, dy = (e.clientY - startY) / Z
       if (axis === 'w') updatePdu(pduId, { w: Math.round(clamp(w0 + dx, 0.5, 5) * 2) / 2 })
       else updatePdu(pduId, { h: Math.round(clamp(h0 + dy, 0.5, 5) * 2) / 2 })
       return
     }
     if (pduDrag.current) {
       const d = pduDrag.current
-      const dx = (e.clientX - d.startX) / TILE, dy = (e.clientY - d.startY) / TILE
+      const dx = (e.clientX - d.startX) / Z, dy = (e.clientY - d.startY) / Z
       if (Math.abs(dx) > 0.1 || Math.abs(dy) > 0.1) d.moved = true
       const pdu = pdus.find(x => x.id === d.id)!
       let nx = Math.round(clamp(d.ox + dx, 0, floorCols - 1) * 2) / 2
@@ -181,7 +197,7 @@ export const Editor2D = forwardRef<SVGSVGElement>(function Editor2D(_, ref) {
     }
     if (rackResizeDrag.current) {
       const { rackId, axis, startX, startY, startW, startD } = rackResizeDrag.current
-      const dx = (e.clientX - startX) / TILE, dy = (e.clientY - startY) / TILE
+      const dx = (e.clientX - startX) / Z, dy = (e.clientY - startY) / Z
       if (axis === 'w') {
         const tw = Math.round(clamp(startW + dx, 0.5, 6) * 2) / 2
         updateRack(rackId, { tileW: tw })
@@ -193,7 +209,7 @@ export const Editor2D = forwardRef<SVGSVGElement>(function Editor2D(_, ref) {
     }
     if (rackDrag.current) {
       const d = rackDrag.current
-      const dx = (e.clientX - d.startX) / TILE, dy = (e.clientY - d.startY) / TILE
+      const dx = (e.clientX - d.startX) / Z, dy = (e.clientY - d.startY) / Z
       if (Math.abs(dx) > 0.1 || Math.abs(dy) > 0.1) d.moved = true
       const nx = clamp(snap(d.ox + dx), 0, floorCols - 1)
       const ny = clamp(snap(d.oy + dy), 0, floorRows - 1)
@@ -240,9 +256,6 @@ export const Editor2D = forwardRef<SVGSVGElement>(function Editor2D(_, ref) {
     } else if (tool === 'pdu') {
       const n = pdus.length + 1
       addPdu({ x: clamp(gx - 0.3, 0, floorCols - 1), y: clamp(gy - 0.5, 0, floorRows - 1), w: 0.6, h: 1, rotation: 0, name: `분전반-${String(n).padStart(3, '0')}` })
-    } else if (tool === 'equip') {
-      setEquipPickOpen(true)
-      ;(window as any)._pendingEquipPt = { x: clamp(gx - 1, 0, floorCols - 2), y: clamp(gy - 1, 0, floorRows - 2) }
     } else if (tool === 'wall') {
       const { x: sx, y: sy } = snapWall(p.x, p.y)
       if (!wallDraft.current) {
@@ -258,38 +271,38 @@ export const Editor2D = forwardRef<SVGSVGElement>(function Editor2D(_, ref) {
   // ── Rendered elements ──────────────────────────────────────
   const wallsR = walls.map(w => {
     const isSel = selType === 'wall' && selId === w.id
-    return { ...w, stroke: isSel ? '#2563eb' : '#9ca3af' }
+    return { ...w, stroke: isSel ? '#2563eb' : (w.color ?? '#9ca3af') }
   })
 
   const wallHandles: { cx: number; cy: number; wallId: string; end: '1' | '2' }[] = []
   if (selType === 'wall') {
     const w = walls.find(x => x.id === selId)
     if (w) {
-      wallHandles.push({ cx: w.x1 * TILE, cy: w.y1 * TILE, wallId: w.id, end: '1' })
-      wallHandles.push({ cx: w.x2 * TILE, cy: w.y2 * TILE, wallId: w.id, end: '2' })
+      wallHandles.push({ cx: w.x1 * Z, cy: w.y1 * Z, wallId: w.id, end: '1' })
+      wallHandles.push({ cx: w.x2 * Z, cy: w.y2 * Z, wallId: w.id, end: '2' })
     }
   }
 
   const doorsR = doors.map(d => {
     const isSel = selType === 'door' && selId === d.id
     const handles = isSel ? [
-      { cx: d.x * TILE, cy: (d.y + d.h / 2) * TILE, end: 'left' as const },
-      { cx: (d.x + d.w) * TILE, cy: (d.y + d.h / 2) * TILE, end: 'right' as const },
+      { cx: d.x * Z, cy: (d.y + d.h / 2) * Z, end: 'left' as const },
+      { cx: (d.x + d.w) * Z, cy: (d.y + d.h / 2) * Z, end: 'right' as const },
     ] : []
     return { ...d, isSel, handles }
   })
 
   const colsR = columns.map(c => {
     const isSel = selType === 'column' && selId === c.id
-    const handle = isSel ? { x: (c.x + c.size) * TILE - 5, y: (c.y + c.size) * TILE - 5 } : null
+    const handle = isSel ? { x: (c.x + c.size) * Z - 5, y: (c.y + c.size) * Z - 5 } : null
     return { ...c, isSel, handle }
   })
 
   const pdusR = pdus.map(p => {
     const isSel = selType === 'pdu' && selId === p.id
     const resizeHandles = isSel ? [
-      { x: (p.x + p.w) * TILE - 6, y: (p.y + p.h / 2) * TILE - 6, w: 8, h: 12, cursor: 'ew-resize', axis: 'w' as const },
-      { x: (p.x + p.w / 2) * TILE - 6, y: (p.y + p.h) * TILE - 5, w: 12, h: 8, cursor: 'ns-resize', axis: 'h' as const },
+      { x: (p.x + p.w) * Z - 6, y: (p.y + p.h / 2) * Z - 6, w: 8, h: 12, cursor: 'ew-resize', axis: 'w' as const },
+      { x: (p.x + p.w / 2) * Z - 6, y: (p.y + p.h) * Z - 5, w: 12, h: 8, cursor: 'ns-resize', axis: 'h' as const },
     ] : []
     return { ...p, isSel, resizeHandles }
   })
@@ -298,7 +311,7 @@ export const Editor2D = forwardRef<SVGSVGElement>(function Editor2D(_, ref) {
     const ir = devices.filter(d => d.rackId === r.id)
     const cap = calcCap(r, ir)
     const tW = r.tileW || 1, tD = r.tileD || 2
-    const px = r.x * TILE, py = r.y * TILE, pw = tW * TILE, ph = tD * TILE
+    const px = r.x * Z, py = r.y * Z, pw = tW * Z, ph = tD * Z
     const isSel = selType === 'rack' && selId === r.id
     const over = cap.uPct >= 100 || cap.weightPct >= 100 || cap.powerPct >= 100
     const resizeHandles = isSel ? [
@@ -316,15 +329,60 @@ export const Editor2D = forwardRef<SVGSVGElement>(function Editor2D(_, ref) {
     <div style={{ flex: 1, display: 'flex', flexDirection: 'column', minHeight: 0 }}>
       {/* Toolbar */}
       <div style={{ display: 'flex', gap: 4, padding: '6px 10px', borderBottom: '1px solid #e5e7eb', flexWrap: 'wrap', alignItems: 'center', background: '#fff' }}>
-        {([null, 'wall', 'door', 'column', 'rack', 'equip'] as (EditTool | null)[]).map(t => (
+        <button onClick={() => { wallDraft.current = null; setTool(null) }} title="선택"
+          style={{ padding: '4px 10px', fontSize: 12, borderRadius: 5, border: '1px solid', cursor: 'pointer', display: 'flex', alignItems: 'center',
+            background: editTool === null ? '#2563eb' : '#f9fafb',
+            color: editTool === null ? '#fff' : '#374151',
+            borderColor: editTool === null ? '#2563eb' : '#d1d5db' }}>
+          <MousePointer2 size={14}/>
+        </button>
+        {(['wall', 'door', 'column', 'rack'] as EditTool[]).map(t => (
           <button key={String(t)} onClick={() => { wallDraft.current = null; setTool(t) }}
             style={{ padding: '4px 12px', fontSize: 12, borderRadius: 5, border: '1px solid', cursor: 'pointer',
               background: editTool === t ? '#2563eb' : '#f9fafb',
               color: editTool === t ? '#fff' : '#374151',
               borderColor: editTool === t ? '#2563eb' : '#d1d5db' }}>
-            {t === null ? '선택' : `+ ${TOOL_LABELS[t]}`}
+            {`+ ${TOOL_LABELS[t as string]}`}
           </button>
         ))}
+        <div style={{ position: 'relative' }}>
+          <button onClick={() => setEquipPickOpen(v => !v)}
+            style={{ padding: '4px 10px', fontSize: 12, borderRadius: 5, border: '1px solid #d1d5db', cursor: 'pointer',
+              background: equipPickOpen ? '#eff6ff' : '#f9fafb', color: '#374151',
+              display: 'flex', alignItems: 'center', gap: 3 }}>
+            + 설비 <ChevronDown size={12}/>
+          </button>
+          {equipPickOpen && <>
+            <div style={{ position: 'fixed', inset: 0, zIndex: 40 }} onClick={() => setEquipPickOpen(false)}/>
+            <div style={{ position: 'absolute', top: '100%', left: 0, marginTop: 4, background: '#fff',
+              border: '1px solid #e5e7eb', borderRadius: 6, boxShadow: '0 8px 24px rgba(0,0,0,.12)', padding: 6, minWidth: 190, zIndex: 50 }}>
+              {EQUIP_OPTIONS.map((opt, i) => (
+                <button key={i} onClick={() => {
+                  const pt = { x: clamp(Math.round((floorCols - opt.w) / 2), 0, floorCols), y: clamp(Math.round((floorRows - opt.h) / 2), 0, floorRows) }
+                  const n = equips.filter(e => e.kind === opt.kind).length + 1
+                  addEquip({ kind: opt.kind, name: `${EQUIP_LABEL[opt.kind]}-${n}`, x: pt.x, y: pt.y, w: opt.w, h: opt.h, rotation: 0, cablePath: opt.cablePath })
+                  setEquipPickOpen(false)
+                }} style={{ display: 'block', width: '100%', padding: '7px 10px', marginBottom: 3, textAlign: 'left', border: '1px solid #e5e7eb', borderRadius: 5, cursor: 'pointer', fontSize: 12,
+                  background: EQUIP_COLOR[opt.kind] }}>
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+          </>}
+        </div>
+        <div style={{ width: 1, height: 18, background: '#e5e7eb', margin: '0 2px' }}/>
+        <button onClick={() => setZoom(z => Math.max(ZOOM_MIN, Math.round((z - ZOOM_STEP) * 100) / 100))} title="축소"
+          style={{ padding: 4, borderRadius: 5, border: '1px solid #d1d5db', cursor: 'pointer', background: '#f9fafb', display: 'flex' }}>
+          <ZoomOut size={14}/>
+        </button>
+        <button onClick={() => setZoom(1)} title="100%로 초기화"
+          style={{ padding: '3px 6px', fontSize: 11, borderRadius: 4, border: '1px solid #d1d5db', cursor: 'pointer', background: '#f9fafb', minWidth: 40 }}>
+          {Math.round(zoom * 100)}%
+        </button>
+        <button onClick={() => setZoom(z => Math.min(ZOOM_MAX, Math.round((z + ZOOM_STEP) * 100) / 100))} title="확대"
+          style={{ padding: 4, borderRadius: 5, border: '1px solid #d1d5db', cursor: 'pointer', background: '#f9fafb', display: 'flex' }}>
+          <ZoomIn size={14}/>
+        </button>
         <div style={{ width: 1, height: 18, background: '#e5e7eb', margin: '0 2px' }}/>
         <span style={{ fontSize: 11, color: '#6b7280' }}>
           {floorCols}×{floorRows} ({(floorCols * TILE_MM / 1000).toFixed(1)}m × {(floorRows * TILE_MM / 1000).toFixed(1)}m)
@@ -343,27 +401,27 @@ export const Editor2D = forwardRef<SVGSVGElement>(function Editor2D(_, ref) {
       </div>
 
       {/* SVG canvas */}
-      <div style={{ flex: 1, overflow: 'auto', background: '#f8f9fa' }}>
-        <svg ref={svgRef} width={svgW} height={svgH} style={{ display: 'block', background: '#fff' }}
+      <div style={{ flex: 1, overflow: 'auto', background: '#f8f9fa', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+        <svg ref={svgRef} width={svgW} height={svgH} style={{ display: 'block', flex: 'none', background: '#fff' }}
           onMouseMove={onSvgMouseMove} onMouseUp={onSvgMouseUp} onMouseLeave={onSvgMouseUp}
           onClick={onSvgClick}>
 
           {/* Grid */}
           {Array.from({ length: floorCols + 1 }, (_, i) => (
-            <line key={`v${i}`} x1={i * TILE} y1={0} x2={i * TILE} y2={svgH} stroke="#e5e7eb" strokeWidth={1}/>
+            <line key={`v${i}`} x1={i * Z} y1={0} x2={i * Z} y2={svgH} stroke="#e5e7eb" strokeWidth={1}/>
           ))}
           {Array.from({ length: floorRows + 1 }, (_, i) => (
-            <line key={`h${i}`} x1={0} y1={i * TILE} x2={svgW} y2={i * TILE} stroke="#e5e7eb" strokeWidth={1}/>
+            <line key={`h${i}`} x1={0} y1={i * Z} x2={svgW} y2={i * Z} stroke="#e5e7eb" strokeWidth={1}/>
           ))}
 
           {/* PDUs */}
           {pdusR.map(p => (
             <g key={p.id}>
-              <rect x={p.x * TILE} y={p.y * TILE} width={p.w * TILE} height={p.h * TILE}
+              <rect x={p.x * Z} y={p.y * Z} width={p.w * Z} height={p.h * Z}
                 fill="#fff3cd" stroke={p.isSel ? '#2563eb' : '#e67e00'} strokeWidth={p.isSel ? 2 : 1.5}
                 cursor="grab"
                 onMouseDown={e => { e.stopPropagation(); if (!editTool) pduDrag.current = { id: p.id, moved: false, startX: e.clientX, startY: e.clientY, ox: p.x, oy: p.y } }}/>
-              <text x={(p.x + p.w / 2) * TILE} y={(p.y + p.h / 2) * TILE + 3} fontSize={8} textAnchor="middle" fill="#7a4a00">⚡ {p.name}</text>
+              <text x={(p.x + p.w / 2) * Z} y={(p.y + p.h / 2) * Z + 3} fontSize={8} textAnchor="middle" fill="#7a4a00">⚡ {p.name}</text>
               {p.resizeHandles.map((h, i) => (
                 <rect key={i} x={h.x} y={h.y} width={h.w} height={h.h}
                   fill="#f5a623" stroke="#fff" strokeWidth={1.5} style={{ cursor: h.cursor }}
@@ -375,8 +433,8 @@ export const Editor2D = forwardRef<SVGSVGElement>(function Editor2D(_, ref) {
           {/* Columns */}
           {colsR.map(c => (
             <g key={c.id}>
-              <rect x={c.x * TILE} y={c.y * TILE} width={c.size * TILE} height={c.size * TILE}
-                fill="#9ca3af" stroke={c.isSel ? '#2563eb' : '#6b7280'} strokeWidth={c.isSel ? 2 : 1} cursor="grab"
+              <rect x={c.x * Z} y={c.y * Z} width={c.size * Z} height={c.size * Z}
+                fill={c.color ?? '#9ca3af'} stroke={c.isSel ? '#2563eb' : '#6b7280'} strokeWidth={c.isSel ? 2 : 1} cursor="grab"
                 onClick={e => { e.stopPropagation(); select('column', c.id) }}
                 onMouseDown={e => { e.stopPropagation(); if (!editTool) { const col = columns.find(x => x.id === c.id)!; colDrag.current = { id: c.id, startX: e.clientX, startY: e.clientY, ox: col.x, oy: col.y } } }}/>
               {c.handle && (
@@ -389,7 +447,7 @@ export const Editor2D = forwardRef<SVGSVGElement>(function Editor2D(_, ref) {
 
           {/* Walls */}
           {wallsR.map(w => (
-            <line key={w.id} x1={w.x1 * TILE} y1={w.y1 * TILE} x2={w.x2 * TILE} y2={w.y2 * TILE}
+            <line key={w.id} x1={w.x1 * Z} y1={w.y1 * Z} x2={w.x2 * Z} y2={w.y2 * Z}
               stroke={w.stroke} strokeWidth={6} strokeLinecap="square" cursor="pointer"
               onClick={e => { e.stopPropagation(); select('wall', w.id) }}/>
           ))}
@@ -403,17 +461,17 @@ export const Editor2D = forwardRef<SVGSVGElement>(function Editor2D(_, ref) {
           {/* Doors */}
           {doorsR.map(d => {
             const rot = d.rotation ?? 0
-            const cx = (d.x + d.w / 2) * TILE, cy = (d.y + d.h / 2) * TILE
+            const cx = (d.x + d.w / 2) * Z, cy = (d.y + d.h / 2) * Z
             return (
               <g key={d.id} transform={`rotate(${rot},${cx},${cy})`}>
-                <rect x={d.x * TILE} y={d.y * TILE} width={d.w * TILE} height={Math.max(d.h * TILE, 6)}
-                  fill={d.doorType === '철문' ? '#d1d5db' : d.doorType === '나무문' ? '#d4a574' : '#dbeafe'}
-                  stroke={d.isSel ? '#2563eb' : d.doorType === '철문' ? '#6b7280' : d.doorType === '나무문' ? '#92400e' : '#3b82f6'}
+                <rect x={d.x * Z} y={d.y * Z} width={d.w * Z} height={Math.max(d.h * Z, 6)}
+                  fill={d.color ?? (d.doorType === '철문' ? '#d1d5db' : d.doorType === '나무문' ? '#d4a574' : '#dbeafe')}
+                  stroke={d.isSel ? '#2563eb' : d.color ?? (d.doorType === '철문' ? '#6b7280' : d.doorType === '나무문' ? '#92400e' : '#3b82f6')}
                   strokeWidth={d.isSel ? 2.5 : 1.5} cursor="grab"
                   onClick={e => { e.stopPropagation(); select('door', d.id) }}
                   onMouseDown={e => { e.stopPropagation(); if (!editTool) { const door = doors.find(x => x.id === d.id)!; doorDrag.current = { id: d.id, moved: false, startX: e.clientX, startY: e.clientY, ox: door.x, oy: door.y } } }}/>
                 {/* 문 호 표시 */}
-                <path d={`M ${d.x * TILE} ${(d.y + d.h / 2) * TILE} A ${d.w * TILE} ${d.w * TILE} 0 0 1 ${(d.x + d.w) * TILE} ${(d.y + d.h / 2) * TILE}`}
+                <path d={`M ${d.x * Z} ${(d.y + d.h / 2) * Z} A ${d.w * Z} ${d.w * Z} 0 0 1 ${(d.x + d.w) * Z} ${(d.y + d.h / 2) * Z}`}
                   fill="none" stroke={d.isSel ? '#2563eb' : '#93c5fd'} strokeWidth={1} strokeDasharray="3 2"/>
                 {d.handles.map((h, i) => (
                   <circle key={i} cx={h.cx} cy={h.cy} r={7} fill="#2563eb" stroke="#fff" strokeWidth={2} style={{ cursor: rot % 180 === 90 ? 'ns-resize' : 'ew-resize' }}
@@ -435,11 +493,11 @@ export const Editor2D = forwardRef<SVGSVGElement>(function Editor2D(_, ref) {
                 onDoubleClick={e => { e.stopPropagation(); openRackModal(r.id) }}
                 style={{ cursor: 'grab' }}>
                 <rect x={px} y={py} width={pw} height={ph}
-                  fill={over ? 'rgba(220,38,38,.1)' : isSel ? 'rgba(37,99,235,.12)' : 'rgba(37,99,235,.06)'}
-                  stroke={isSel ? '#2563eb' : over ? '#dc2626' : '#6b7280'}
+                  fill={over ? 'rgba(220,38,38,.1)' : isSel ? 'rgba(37,99,235,.12)' : r.color ? `${r.color}1a` : 'rgba(37,99,235,.06)'}
+                  stroke={isSel ? '#2563eb' : over ? '#dc2626' : (r.color ?? '#6b7280')}
                   strokeWidth={isSel ? 2 : 1}/>
                 {/* 앞면 표시선 (전면 = 위쪽) */}
-                <line x1={px + 2} y1={py + 3} x2={px + pw - 2} y2={py + 3} stroke={isSel ? '#2563eb' : '#6b7280'} strokeWidth={2.5} strokeLinecap="round"/>
+                <line x1={px + 2} y1={py + 3} x2={px + pw - 2} y2={py + 3} stroke={isSel ? '#2563eb' : (r.color ?? '#6b7280')} strokeWidth={2.5} strokeLinecap="round"/>
                 <text x={cx} y={cy + 5} fontSize={9} textAnchor="middle" fill="#1f2937" fontWeight="600" transform={`rotate(${-rot},${cx},${cy})`}>{r.name}</text>
                 <text x={cx} y={cy + 16} fontSize={8} textAnchor="middle" fill="#6b7280" transform={`rotate(${-rot},${cx},${cy})`}>{r.u}U · {ir}장비</text>
                 {resizeHandles.map((h, i) => (
@@ -454,8 +512,8 @@ export const Editor2D = forwardRef<SVGSVGElement>(function Editor2D(_, ref) {
           {/* Equips: CRAC / UPS / CABLE_TRAY */}
           {equips.map(eq => {
             const isSel = selType === 'equip' && selId === eq.id
-            const fill = EQUIP_COLOR[eq.kind] ?? '#f3f4f6'
-            const ex = eq.x * TILE, ey = eq.y * TILE, ew = eq.w * TILE, eh = eq.h * TILE
+            const fill = eq.color ?? EQUIP_COLOR[eq.kind] ?? '#f3f4f6'
+            const ex = eq.x * Z, ey = eq.y * Z, ew = eq.w * Z, eh = eq.h * Z
             const cx = ex + ew / 2, cy = ey + eh / 2
             return (
               <g key={eq.id} transform={eq.rotation ? `rotate(${eq.rotation},${cx},${cy})` : undefined}>
@@ -490,41 +548,10 @@ export const Editor2D = forwardRef<SVGSVGElement>(function Editor2D(_, ref) {
 
           {/* Wall draft point */}
           {wallDraft.current && editTool === 'wall' && (
-            <circle cx={wallDraft.current.x * TILE} cy={wallDraft.current.y * TILE} r={6} fill="#2563eb" opacity={0.8}/>
+            <circle cx={wallDraft.current.x * Z} cy={wallDraft.current.y * Z} r={6} fill="#2563eb" opacity={0.8}/>
           )}
         </svg>
       </div>
-      {/* 설비 종류 선택 팝업 */}
-      {equipPickOpen && (
-        <div style={{ position:'fixed', inset:0, background:'rgba(0,0,0,.4)', display:'flex', alignItems:'center', justifyContent:'center', zIndex:2000 }}
-          onClick={() => setEquipPickOpen(false)}>
-          <div style={{ background:'#fff', borderRadius:8, padding:20, minWidth:260, boxShadow:'0 8px 32px rgba(0,0,0,.2)' }}
-            onClick={e => e.stopPropagation()}>
-            <h4 style={{ margin:'0 0 14px', fontSize:14 }}>설비 종류 선택</h4>
-            {([
-              { kind: 'CRAC',             label:'항온항습기 (CRAC)',   w:2,   h:1   },
-              { kind: 'UPS',              label:'UPS 장치',            w:1.5, h:1.5 },
-              { kind: 'PDU',              label:'분전반 (PDU)',        w:0.6, h:1   },
-              { kind: 'CABLE_TRAY',       label:'통신배관 — 상단',     cablePath:'overhead',   w:1, h:4 },
-              { kind: 'CABLE_TRAY',       label:'통신배관 — 바닥하부', cablePath:'underfloor', w:1, h:4 },
-              { kind: 'FIRE_SUPPRESSION', label:'소화설비',    w:1,   h:1   },
-              { kind: 'DESK',             label:'책상',        w:2,   h:1   },
-              { kind: 'WALL_TV',          label:'벽걸이TV',    w:2,   h:0.2 },
-            ] as Array<{kind:EquipKind; label:string; w:number; h:number; cablePath?:'overhead'|'underfloor'}>).map((opt, i) => (
-              <button key={i} onClick={() => {
-                const pt = (window as any)._pendingEquipPt ?? { x: 2, y: 2 }
-                const n = equips.filter(e => e.kind === opt.kind).length + 1
-                addEquip({ kind: opt.kind, name: `${EQUIP_LABEL[opt.kind]}-${n}`, x: pt.x, y: pt.y, w: opt.w, h: opt.h, rotation: 0, cablePath: opt.cablePath })
-                setEquipPickOpen(false)
-              }} style={{ display:'block', width:'100%', padding:'9px 12px', marginBottom:6, textAlign:'left', border:'1px solid #e5e7eb', borderRadius:6, cursor:'pointer', fontSize:13,
-                background: EQUIP_COLOR[opt.kind] }}>
-                {opt.label}
-              </button>
-            ))}
-            <button onClick={() => setEquipPickOpen(false)} style={{ marginTop:4, width:'100%', padding:'7px', border:'1px solid #d1d5db', borderRadius:6, cursor:'pointer', fontSize:12, background:'#f9fafb' }}>취소</button>
-          </div>
-        </div>
-      )}
     </div>
   )
 })

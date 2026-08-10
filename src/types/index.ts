@@ -1,8 +1,8 @@
 // ── Geometry ────────────────────────────────────────────────
-export interface Wall   { id: string; x1: number; y1: number; x2: number; y2: number }
+export interface Wall   { id: string; x1: number; y1: number; x2: number; y2: number; color?: string }
 export type DoorType = '유리문' | '철문' | '나무문'
-export interface Door   { id: string; x: number; y: number; w: number; h: number; rotation?: number; doorType?: DoorType }
-export interface Column { id: string; x: number; y: number; size: number }
+export interface Door   { id: string; x: number; y: number; w: number; h: number; rotation?: number; doorType?: DoorType; color?: string }
+export interface Column { id: string; x: number; y: number; size: number; color?: string }
 export interface Pdu    { id: string; x: number; y: number; w: number; h: number; rotation: number; name: string }
 
 // ── Rack ─────────────────────────────────────────────────────
@@ -18,6 +18,7 @@ export interface Rack {
   rackType?: RackType
   width: number; depth: number
   weightCap: number; powerCap: number; coolingCap: number
+  color?: string
 }
 
 // ── Device (installed in rack) ────────────────────────────────
@@ -92,6 +93,7 @@ export interface FloorEquip {
   rotation: number
   /** CABLE_TRAY 전용: 'overhead' | 'underfloor' */
   cablePath?: 'overhead' | 'underfloor'
+  color?: string
 }
 
 // ── Floor project ─────────────────────────────────────────────

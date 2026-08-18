@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { useProjectStore } from '@/store/projectStore'
 import { useAssetStore } from '@/store/assetStore'
-import { db, seedDeviceLibrary, exportToJson, importFromJson } from '@/db/db'
+import { db, seedDeviceLibrary, migrateLibraryPortGroups, exportToJson, importFromJson } from '@/db/db'
 import { Scene3D } from '@/components/Editor3D/Scene3D'
 import { Editor2D } from '@/components/Editor2D/Editor2D'
 import { AssetBoard } from '@/components/AssetBoard/AssetBoard'
@@ -54,7 +54,7 @@ export default function App() {
   const fileHandleRef = useRef<FileSystemFileHandle | null>(null)
 
   useEffect(() => {
-    seedDeviceLibrary()
+    seedDeviceLibrary().then(() => migrateLibraryPortGroups())
     db.projects.orderBy('updatedAt').reverse().limit(1).toArray().then(async ps => {
       if (ps.length) await loadProject(ps[0].id)
       else await newProject()

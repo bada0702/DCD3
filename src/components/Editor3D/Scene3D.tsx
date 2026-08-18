@@ -4,6 +4,7 @@ import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js'
 import { useProjectStore } from '@/store/projectStore'
 import { db } from '@/db/db'
 import { useLiveQuery } from 'dexie-react-hooks'
+import { portFamily, TILE_MM } from '@/lib/cabling'
 import type { Rack, Device, Door, Wall, FloorProject, Connection, FloorEquip } from '@/types'
 
 const CAT_HEX: Record<string, number> = {
@@ -11,11 +12,22 @@ const CAT_HEX: Record<string, number> = {
   Backup: 0x6e4a2a, Power: 0x1a2030, PDU: 0x7a4a00,
 }
 
-const CABLE_COLOR: Record<string, number> = {
-  'UTP-Cat6': 0x60a5fa, 'UTP-Cat6a': 0x2563eb, 'Fiber-OM3': 0xfb923c, 'Fiber-OM4': 0xea580c,
-  'DAC': 0xa855f7, 'AOC': 0xc084fc, 'Power-Cord': 0x374151,
+// 케이블타입(UTP/Fiber/DAC...)이 아니라 포트 패밀리 기준 — Fiber-OM3/OM4는 LAN광과 FC에서
+// 둘 다 쓰이므로 케이블타입만으로는 실제 배선(랜=파랑, FC=주황) 구분을 케이블타입만으로 할 수 없다.
+const FAMILY_COLOR_3D: Record<'LAN' | 'FC' | 'Power', number> = {
+  LAN: 0x2563eb,    // 파랑 — 랜(UTP/광랜) 케이블
+  FC: 0xf97316,     // 주황 — FC(SAN) 케이블
+  Power: 0x374151,
 }
 const UNROUTED_COLOR = 0xdc2626
+
+// 실제 패치코드 굵기 근사치(반지름, world unit). 1 unit = TILE_MM(600mm).
+// UTP Cat6 패치코드 지름 ≈ 6mm, 광케이블 ≈ 3mm, 전원 케이블 ≈ 8mm 기준으로 절반값(반지름)을 축척.
+const FAMILY_RADIUS_3D: Record<'LAN' | 'FC' | 'Power', number> = {
+  LAN: 6 / 2 / TILE_MM,
+  FC: 3 / 2 / TILE_MM,
+  Power: 8 / 2 / TILE_MM,
+}
 
 // 장비의 3D 월드 좌표(랙 중심 + U높이) — 회전/전면오프셋은 무시한 근사치(케이블은 스키매틱 표시용).
 function deviceWorldPos(project: FloorProject, device: Device): THREE.Vector3 | null {
@@ -40,6 +52,39 @@ function nearestTrayHeight(project: FloorProject, posA: THREE.Vector3, posB: THR
   return best?.cablePath === 'underfloor' ? -0.727 : 3.2
 }
 
+// 실측 배선 규칙: 랙 뒤(또는 앞)로 15cm 나온 뒤 오른쪽 모서리로 30cm 이동해서 그 지점에서
+// 트레이 높이까지 오르내린다. tileW/tileD가 TILE_MM(=600mm)=1 world unit이므로 mm를
+// 그대로 나눠 world 단위로 바꾼다.
+const BACK_UNITS = 150 / TILE_MM
+const FRONT_UNITS = 150 / TILE_MM
+const SIDE_UNITS = 300 / TILE_MM
+
+// 랙 중심 기준 로컬(x=옆, z=뒤) 오프셋을 랙 회전을 반영해 월드 좌표로 변환.
+function rackLocalToWorld(rack: Rack, y: number, localX: number, localZ: number): THREE.Vector3 {
+  const tW = rack.tileW || 1, tD = rack.tileD || 2
+  const cx = rack.x + tW / 2, cz = rack.y + tD / 2
+  const angle = -(rack.rotation || 0) * Math.PI / 180
+  const wx = cx + localX * Math.cos(angle) - localZ * Math.sin(angle)
+  const wz = cz + localX * Math.sin(angle) + localZ * Math.cos(angle)
+  return new THREE.Vector3(wx, y, wz)
+}
+
+// 장비 → 랙 뒤 케이블관리 모서리까지의 경유점. 실제 배선 관행을 반영해 카테고리별로 갈린다:
+// - 서버/스토리지 등: 후면 포트 → 그대로 뒤로 빠져 모서리로.
+// - 네트워크(스위치/라우터): 전면 포트 → 옆면을 타고 돌아 후면 모서리로(전면 포트가 흔함).
+// 두 경우 모두 마지막 점(모서리)은 같은 위치라 이후 트레이 하강 구간과 자연스럽게 이어진다.
+function exitPath(rack: Rack, y: number, category: Device['category']): THREE.Vector3[] {
+  if (category === 'Network') {
+    const front = rackLocalToWorld(rack, y, 0, FRONT_UNITS)
+    const frontCorner = rackLocalToWorld(rack, y, SIDE_UNITS, FRONT_UNITS)
+    const backCorner = rackLocalToWorld(rack, y, SIDE_UNITS, -BACK_UNITS)
+    return [front, frontCorner, backCorner]
+  }
+  const back = rackLocalToWorld(rack, y, 0, -BACK_UNITS)
+  const backCorner = rackLocalToWorld(rack, y, SIDE_UNITS, -BACK_UNITS)
+  return [back, backCorner]
+}
+
 function buildCableMesh(project: FloorProject, conn: Connection): THREE.Mesh | null {
   const assetA = project.assets.find(a => a.id === conn.assetA)
   const assetB = project.assets.find(a => a.id === conn.assetB)
@@ -50,11 +95,34 @@ function buildCableMesh(project: FloorProject, conn: Connection): THREE.Mesh | n
   const posB = deviceWorldPos(project, devB)
   if (!posA || !posB) return null
 
-  const color = conn.routed ? (CABLE_COLOR[conn.cableType] ?? 0x60a5fa) : UNROUTED_COLOR
-  const curve = conn.routed
-    ? new THREE.CatmullRomCurve3([posA, new THREE.Vector3((posA.x + posB.x) / 2, nearestTrayHeight(project, posA, posB), (posA.z + posB.z) / 2), posB])
-    : new THREE.LineCurve3(posA, posB)
-  const geo = new THREE.TubeGeometry(curve, 24, 0.015, 6, false)
+  const portType = assetA?.portList?.[conn.portA]?.type
+  const family = portType ? portFamily(portType) : 'LAN'
+  const color = conn.routed ? FAMILY_COLOR_3D[family] : UNROUTED_COLOR
+
+  let points: THREE.Vector3[]
+  if (devA.rackId === devB.rackId) {
+    // 같은 랙 안의 장비끼리는 랙 밖으로 나가지 않고 랙 내부에서 바로 잇는다.
+    points = [posA, posB]
+  } else {
+    const rackA = project.racks.find(r => r.id === devA.rackId)
+    const rackB = project.racks.find(r => r.id === devB.rackId)
+    if (!rackA || !rackB) return null
+    // 장비 → 카테고리별 경유점(후면 직행 또는 전면→측면→후면) → 트레이 높이로 오르내림 → 반대쪽도 대칭.
+    const railA = exitPath(rackA, posA.y, devA.category)
+    const railB = exitPath(rackB, posB.y, devB.category)
+    const cornerA = railA[railA.length - 1]
+    const cornerB = railB[railB.length - 1]
+    points = conn.routed
+      ? (() => {
+          const trayY = nearestTrayHeight(project, posA, posB)
+          return [posA, ...railA, new THREE.Vector3(cornerA.x, trayY, cornerA.z),
+                   new THREE.Vector3(cornerB.x, trayY, cornerB.z), ...[...railB].reverse(), posB]
+        })()
+      : [posA, ...railA, ...[...railB].reverse(), posB]
+  }
+  const curve = new THREE.CurvePath<THREE.Vector3>()
+  for (let i = 0; i < points.length - 1; i++) curve.add(new THREE.LineCurve3(points[i], points[i + 1]))
+  const geo = new THREE.TubeGeometry(curve, 32, FAMILY_RADIUS_3D[family], 6, false)
   const mat = new THREE.MeshStandardMaterial({ color, transparent: !conn.routed, opacity: conn.routed ? 1 : 0.55 })
   const mesh = new THREE.Mesh(geo, mat)
   mesh.userData = { kind: 'connection', connectionId: conn.id }
@@ -531,8 +599,7 @@ function Scene3D({ onRackDblClick }, ref) {
       addPanel(tW * 0.9, sideT, tD * 0.9, 0, rH / 2 - sideT / 2, 0)
       // Bottom
       addPanel(tW * 0.9, sideT, tD * 0.9, 0, -rH / 2 + sideT / 2, 0)
-      // Back panel (thin) — -Z 방향(카메라 반대쪽)
-      addPanel(tW * 0.9 - sideT * 2, rH - sideT * 2, sideT, 0, 0, -(hd - sideT / 2))
+      // 뒷면은 패널을 달지 않음 — 랙 뒤에서 내부 장비/배선이 보이도록 뚫어둔다.
 
       // 투명 히트박스 — 전체 랙 볼륨을 덮어 클릭 정확도 보장
       const hitGeo = new THREE.BoxGeometry(tW * 0.85, rH, tD * 0.85)

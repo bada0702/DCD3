@@ -3,7 +3,8 @@ import { useAssetStore } from '@/store/assetStore'
 import { db } from '@/db/db'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { CAT_LIGHT } from '@/lib/utils'
-import type { Asset, AssetStatus, DeviceSpec, DeviceCategory } from '@/types'
+import { PORT_TYPES } from '@/lib/cabling'
+import type { Asset, AssetStatus, DeviceSpec, DeviceCategory, PortType, Port } from '@/types'
 
 const DEPTS = ['IT인프라팀','네트워크팀','서버운영팀','보안팀','개발팀']
 const STATUSES: AssetStatus[] = ['운영','점검','미사용','폐기']
@@ -14,11 +15,14 @@ export function AssetEditModal({ initial, presetSpec, onClose }: {
   presetSpec?: DeviceSpec & { id: string }
   onClose: () => void
 }) {
-  const { addAsset, updateAsset } = useAssetStore()
+  const { addAsset, updateAsset, updatePortType } = useAssetStore()
   const specs = useLiveQuery(() => db.deviceLibrary.orderBy('manufacturer').toArray(), []) ?? []
   const [specSearch, setSpecSearch] = useState('')
   const [specPickerOpen, setSpecPickerOpen] = useState(false)
   const [selectedSpec, setSelectedSpec] = useState<(DeviceSpec & { id: string }) | null>(presetSpec ?? null)
+  // initial.portList는 부모(AssetBoard)가 클릭 시점에 찍어둔 스냅샷이라 스토어를 바로 고쳐도
+  // 리렌더되지 않는다 — 화면에 즉시 반영되도록 로컬로도 들고 있는다.
+  const [ports, setPorts] = useState<Port[]>(initial?.portList ?? [])
 
 
   const [form, setForm] = useState<Partial<Asset>>(initial ?? {
@@ -87,7 +91,7 @@ export function AssetEditModal({ initial, presetSpec, onClose }: {
       const result = updateAsset(initial.id, numericForm as Partial<Asset>)
       if (!result.ok) return alert(result.reason ?? '포트 수를 줄일 수 없습니다.')
     } else {
-      await addAsset({ ...numericForm, deviceId: numericForm.deviceId ?? null } as Omit<Asset,'id'>)
+      await addAsset({ ...numericForm, deviceId: numericForm.deviceId ?? null } as Omit<Asset,'id'>, selectedSpec?.portGroups)
     }
     onClose()
   }
@@ -196,7 +200,36 @@ export function AssetEditModal({ initial, presetSpec, onClose }: {
               </div>
             ))}
           </div>
+          {selectedSpec?.portGroups?.length ? (
+            <div style={{ marginTop: 6, fontSize: 11, color: '#2563eb' }}>
+              포트 구성: {selectedSpec.portGroups.map(g => `${g.type}×${g.count}`).join(', ')}
+            </div>
+          ) : null}
         </div>
+
+        {/* 포트별 타입 — 라이브러리 스펙 없이 만든 자산은 전부 RJ45로 잡혀서(FC 장비인데도)
+            케이블링 화면에서 잘못 인식될 수 있다. 개수(ports)는 안 건드리고 타입만 바로 고친다. */}
+        {initial && ports.length ? (
+          <div style={{ marginTop:12, padding:'10px 12px', background:'#f9fafb', borderRadius:6, border:'1px solid #e5e7eb' }}>
+            <div style={{ fontSize:11, color:'#6b7280', marginBottom:8 }}>포트별 타입 — 실제 커넥터와 다르면 여기서 바로 고치세요</div>
+            <div style={{ display:'grid', gridTemplateColumns:'repeat(3, 1fr)', gap:6, maxHeight:180, overflowY:'auto' }}>
+              {ports.map(p => (
+                <div key={p.index} style={{ display:'flex', alignItems:'center', gap:4 }}>
+                  <span style={{ fontSize:11, color:'#9ca3af', width:22, flexShrink:0 }}>#{p.index+1}</span>
+                  <select value={p.type} onChange={e => {
+                    const type = e.target.value as PortType
+                    updatePortType(initial.id, p.index, type)
+                    setPorts(ps => ps.map(x => x.index === p.index ? { ...x, type } : x))
+                  }} style={{ ...inp, fontSize:11, padding:'3px 4px' }}>
+                    {PORT_TYPES.map(t => <option key={t} value={t}>{t}</option>)}
+                  </select>
+                  {p.used && <span title="사용중" style={{ fontSize:9, color:'#dc2626', flexShrink:0 }}>●</span>}
+                </div>
+              ))}
+            </div>
+          </div>
+        ) : null}
+
         <div style={{ marginTop:12 }}>
           <label style={{ fontSize:11, color:'#6b7280' }}>메모</label>
           <textarea value={String(form.notes??'')} onChange={set('notes')}

@@ -1,7 +1,7 @@
 // 케이블링(포트/커넥션) 순수함수 모음.
 // Scene3D/UI 어디에도 의존하지 않는다 — 길이계산·라우팅 버그가 3D 렌더링 뒤에
 // 숨어 조용히 틀리는 걸 막기 위해 여기만 따로 뗀 것(cabling.test.ts 참고).
-import type { Port, PortType, CableType, FloorProject, Rack, Device, Asset, FloorEquip } from '@/types'
+import type { Port, PortType, PortGroup, CableType, FloorProject, Rack, Device, Asset, FloorEquip } from '@/types'
 
 // ── 상수 ────────────────────────────────────────────────────
 export const U_MM = 44.45              // 1U 높이(mm), 표준 랙 유닛
@@ -15,7 +15,18 @@ import { TILE_MM } from './utils'
 export { TILE_MM }
 
 // ── 포트 타입 카탈로그 ──────────────────────────────────────
-export const PORT_TYPES: PortType[] = ['RJ45', 'SFP+', 'SFP', 'LC-Fiber', 'SC-Fiber', 'Power-C13', 'Power-C14', 'Power-C19', 'Power-C20']
+export const PORT_TYPES: PortType[] = [
+  'RJ45', 'SFP+', 'SFP', 'LC-Fiber', 'SC-Fiber',
+  'FC-8G', 'FC-16G', 'FC-32G',
+  'Power-C13', 'Power-C14', 'Power-C19', 'Power-C20',
+]
+
+// LAN(이더넷)용 포트인지 FC(Fibre Channel, SAN)용 포트인지 — 케이블링 리스트 필터/표시에 사용
+export function portFamily(type: PortType): 'LAN' | 'FC' | 'Power' {
+  if (type.startsWith('FC-')) return 'FC'
+  if (type.startsWith('Power-')) return 'Power'
+  return 'LAN'
+}
 
 export const CABLE_TYPES: CableType[] = ['UTP-Cat6', 'UTP-Cat6a', 'Fiber-OM3', 'Fiber-OM4', 'DAC', 'AOC', 'Power-Cord']
 
@@ -29,6 +40,9 @@ export function suggestCableType(a: PortType, b: PortType): CableType | null {
     'LC-Fiber|LC-Fiber': 'Fiber-OM4',
     'SC-Fiber|SC-Fiber': 'Fiber-OM3',
     'LC-Fiber|SC-Fiber': 'Fiber-OM3',
+    'FC-8G|FC-8G': 'Fiber-OM3',
+    'FC-16G|FC-16G': 'Fiber-OM3',
+    'FC-32G|FC-32G': 'Fiber-OM4',
     'Power-C13|Power-C14': 'Power-Cord',
     'Power-C19|Power-C20': 'Power-Cord',
   }
@@ -38,6 +52,16 @@ export function suggestCableType(a: PortType, b: PortType): CableType | null {
 // ── 포트 배열 생성/재조정 ───────────────────────────────────
 export function generatePorts(count: number, type: PortType = 'RJ45'): Port[] {
   return Array.from({ length: Math.max(0, count) }, (_, i) => ({ index: i, type, used: false }))
+}
+
+// 라이브러리 스펙의 portGroups(타입별 개수)로부터 실제 포트 배열을 만든다.
+// 예: [{type:'RJ45',count:48},{type:'SFP+',count:4}] → RJ45 48개 + SFP+ 4개가 순서대로 이어진 52개 배열.
+export function generatePortsFromGroups(groups: PortGroup[]): Port[] {
+  const ports: Port[] = []
+  for (const g of groups) {
+    for (let i = 0; i < Math.max(0, g.count); i++) ports.push({ index: ports.length, type: g.type, used: false })
+  }
+  return ports
 }
 
 export type ReconcileResult =

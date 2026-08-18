@@ -48,7 +48,8 @@ export interface DeviceSpec {
   depth: number
   weight: number
   power: number
-  ports: number
+  ports: number             // 전체 포트 수(합계) — portGroups가 있으면 그 합과 항상 일치
+  portGroups?: PortGroup[]  // 타입별 포트 구성. 없으면 ports개 전부 RJ45로 취급(구버전 호환)
   frontImageUrl?: string
 }
 
@@ -83,12 +84,24 @@ export interface Asset {
 }
 
 // ── Cabling ─────────────────────────────────────────────────
-export type PortType = 'RJ45' | 'SFP+' | 'SFP' | 'LC-Fiber' | 'SC-Fiber' | 'Power-C13' | 'Power-C14' | 'Power-C19' | 'Power-C20'
+// LAN(RJ45/SFP 계열)과 FC(Fibre Channel, SAN 스토리지 연결용)는 커넥터가 겹쳐도(SFP+) 용도가 다르므로 별도 타입으로 구분한다.
+export type PortType =
+  | 'RJ45' | 'SFP+' | 'SFP'                       // LAN(이더넷)
+  | 'LC-Fiber' | 'SC-Fiber'                        // LAN(광)
+  | 'FC-8G' | 'FC-16G' | 'FC-32G'                  // FC(Fibre Channel, SAN)
+  | 'Power-C13' | 'Power-C14' | 'Power-C19' | 'Power-C20'
 
 export interface Port {
   index: number   // 0-based, Asset.portList 내 위치
   type: PortType
   used: boolean
+  label?: string  // 인터페이스 라벨(예: Gi1/0/1, eth0, fc0) — 실제 장비 표기를 케이블링 리스트에 그대로 반영할 때 사용
+}
+
+// 라이브러리 스펙의 포트 구성 — "RJ45 48개 + SFP+ 4개"처럼 타입별 개수를 나눠 담는다.
+export interface PortGroup {
+  type: PortType
+  count: number
 }
 
 export type CableType = 'UTP-Cat6' | 'UTP-Cat6a' | 'Fiber-OM3' | 'Fiber-OM4' | 'DAC' | 'AOC' | 'Power-Cord'

@@ -1,10 +1,10 @@
 import { create } from 'zustand'
 import { immer } from 'zustand/middleware/immer'
 import { db } from '@/db/db'
-import { generatePorts, reconcilePortList, calcCableLength, isRackMounted } from '@/lib/cabling'
+import { generatePorts, generatePortsFromGroups, reconcilePortList, calcCableLength, isRackMounted } from '@/lib/cabling'
 import type {
   FloorProject, Wall, Door, Column, Pdu, Rack, Device, FloorEquip, Asset,
-  Connection, CableType, AppMode, EditTool, SelectType
+  Connection, CableType, AppMode, EditTool, SelectType, PortGroup, PortType
 } from '@/types'
 
 const TILE_MM = 600
@@ -58,12 +58,15 @@ interface ProjectState {
   removeEquip: (id: string) => void
   setFloorSize: (cols: number, rows: number) => void
   // Asset CRUD (stored inside project)
-  addAsset: (asset: Omit<Asset,'id'>) => Asset
+  // portGroups를 넘기면 타입별로 섞인 portList를 생성하고, 없으면 ports개 전부 RJ45로 생성(구버전 호환)
+  addAsset: (asset: Omit<Asset,'id'>, portGroups?: PortGroup[]) => Asset
   updateAsset: (id: string, patch: Partial<Asset>) => { ok: boolean; reason?: string }
+  updatePortType: (assetId: string, portIndex: number, type: PortType) => void
   deleteAsset: (id: string) => void
   getByDeviceId: (deviceId: string) => Asset | undefined
   // Cabling
   addConnection: (assetAId: string, portA: number, assetBId: string, portB: number, cableType: CableType) => { ok: boolean; reason?: string; connection?: Connection }
+  updateConnection: (id: string, patch: Partial<Pick<Connection, 'cableType'>>) => void
   removeConnection: (id: string) => void
 }
 
@@ -222,8 +225,9 @@ export const useProjectStore = create<ProjectState>()(
       s.isDirty = true
     }),
 
-    addAsset: (data) => {
-      const asset: Asset = { id: uid('asset'), ...data, portList: generatePorts(data.ports ?? 0) }
+    addAsset: (data, portGroups) => {
+      const portList = portGroups?.length ? generatePortsFromGroups(portGroups) : generatePorts(data.ports ?? 0)
+      const asset: Asset = { id: uid('asset'), ...data, portList }
       set(s => { s.project?.assets.push(asset); s.isDirty = true })
       return asset
     },
@@ -244,6 +248,12 @@ export const useProjectStore = create<ProjectState>()(
       })
       return { ok: true }
     },
+    // 포트 개수(ports)와 별개로 포트 하나의 타입만 고친다 — 라이브러리 스펙 없이 만들어진
+    // 자산이 전부 RJ45로 잡혀서(FC 장비인데도) 케이블링에서 잘못 인식되는 걸 나중에라도 고칠 수 있게.
+    updatePortType: (assetId, portIndex, type) => set(s => {
+      const a = s.project?.assets.find(x => x.id === assetId)
+      if (a?.portList?.[portIndex]) { a.portList[portIndex].type = type; s.isDirty = true }
+    }),
     deleteAsset: (id) => set(s => {
       if (!s.project) return
       cascadeRemoveAssetConnections(s, id)
@@ -279,6 +289,13 @@ export const useProjectStore = create<ProjectState>()(
       })
       return { ok: true, connection }
     },
+    // 케이블타입만 수정 가능 — 포트(A/B)를 바꾸는 건 used 플래그 정합성 문제가 있어
+    // 연결을 지우고 새로 만드는 쪽으로 유도한다.
+    updateConnection: (id, patch) => set(s => {
+      const conn = s.project?.connections.find(c => c.id === id)
+      if (conn) Object.assign(conn, patch)
+      s.isDirty = true
+    }),
     removeConnection: (id) => set(s => {
       if (!s.project) return
       const conn = s.project.connections.find(c => c.id === id)

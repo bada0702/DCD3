@@ -7,6 +7,7 @@ export function useAssetStore() {
   const project = useProjectStore(s => s.project)
   const addAsset = useProjectStore(s => s.addAsset)
   const updateAsset = useProjectStore(s => s.updateAsset)
+  const updatePortType = useProjectStore(s => s.updatePortType)
   const deleteAsset = useProjectStore(s => s.deleteAsset)
   const getByDeviceId = useProjectStore(s => s.getByDeviceId)
 
@@ -16,6 +17,7 @@ export function useAssetStore() {
     fetchAssets: async () => {},   // no-op: assets live in project now
     addAsset,
     updateAsset,
+    updatePortType,
     deleteAsset,
     getByDeviceId,
   }

@@ -3,8 +3,9 @@ import { db } from '@/db/db'
 import type { DeviceImage } from '@/db/db'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { CAT_LIGHT } from '@/lib/utils'
+import { PORT_TYPES } from '@/lib/cabling'
 import { AssetEditModal } from '@/components/AssetBoard/AssetEditModal'
-import type { DeviceSpec } from '@/types'
+import type { DeviceSpec, PortGroup } from '@/types'
 
 const CATS = ['Server','Network','Storage','Backup','Power','PDU']
 
@@ -36,6 +37,21 @@ export function LibraryPanel() {
 
   const setF = (k: keyof typeof form) => (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) =>
     setForm(f => ({ ...f, [k]: ['u','depth','weight','power','ports'].includes(k) ? +e.target.value : e.target.value }))
+
+  // 포트 구성(타입별 개수) — 있으면 '포트 수'는 그룹 합계로 자동 계산된다
+  const recalcPorts = (groups: PortGroup[]) => groups.reduce((sum, g) => sum + (Number(g.count) || 0), 0)
+  const addPortGroup = () => setForm(f => {
+    const groups = [...(f.portGroups ?? []), { type: 'RJ45' as const, count: 1 }]
+    return { ...f, portGroups: groups, ports: recalcPorts(groups) }
+  })
+  const updatePortGroup = (i: number, patch: Partial<PortGroup>) => setForm(f => {
+    const groups = (f.portGroups ?? []).map((g, idx) => idx === i ? { ...g, ...patch } : g)
+    return { ...f, portGroups: groups, ports: recalcPorts(groups) }
+  })
+  const removePortGroup = (i: number) => setForm(f => {
+    const groups = (f.portGroups ?? []).filter((_, idx) => idx !== i)
+    return { ...f, portGroups: groups.length ? groups : undefined, ports: recalcPorts(groups) }
+  })
 
   async function save() {
     if (!form.model || !form.manufacturer) return alert('모델명과 제조사를 입력하세요')
@@ -130,6 +146,9 @@ export function LibraryPanel() {
                   <div>
                     <div style={{ fontWeight: 600, fontSize: 12 }}>{spec.model}</div>
                     <div style={{ color: '#6b7280', marginTop: 1 }}>{spec.manufacturer} · {spec.u}U · {spec.power}W · {spec.depth}mm</div>
+                    <div style={{ color: '#9ca3af', marginTop: 1 }}>
+                      포트 {spec.ports}개{spec.portGroups?.length ? ` (${spec.portGroups.map(g => `${g.type}×${g.count}`).join(', ')})` : ''}
+                    </div>
                   </div>
                   <span style={{ padding: '2px 5px', borderRadius: 3, fontSize: 10, background: CAT_LIGHT[spec.category] ?? '#f3f4f6', color: '#374151', flexShrink: 0, marginLeft: 4 }}>{spec.category}</span>
                 </div>
@@ -160,16 +179,42 @@ export function LibraryPanel() {
             { label: '포트 수', field: 'ports', type: 'number' },
           ].map(({ label, field, type, opts }) => (
             <div key={field}>
-              <label style={lbl}>{label}</label>
+              <label style={lbl}>
+                {label}
+                {field === 'ports' && form.portGroups?.length ? <span style={{ color: '#2563eb', marginLeft: 4 }}>(아래 구성 합계로 자동 계산)</span> : null}
+              </label>
               {opts ? (
                 <select value={String(form[field as keyof typeof form] ?? '')} onChange={setF(field as any)} style={inp}>
                   {opts.map(o => <option key={o} value={o}>{o}</option>)}
                 </select>
               ) : (
-                <input type={type} value={String(form[field as keyof typeof form] ?? '')} onChange={setF(field as any)} style={inp}/>
+                <input type={type} value={String(form[field as keyof typeof form] ?? '')} onChange={setF(field as any)}
+                  readOnly={field === 'ports' && !!form.portGroups?.length}
+                  style={{ ...inp, background: field === 'ports' && form.portGroups?.length ? '#f0f7ff' : '#fff' }}/>
               )}
             </div>
           ))}
+
+          {/* 포트 구성(타입별) — FC/LAN처럼 서로 다른 타입이 섞인 장비를 표현 */}
+          <div>
+            <label style={lbl}>포트 구성 (타입별, 선택)</label>
+            {(form.portGroups ?? []).map((g, i) => (
+              <div key={i} style={{ display: 'flex', gap: 4, marginBottom: 4 }}>
+                <select value={g.type} onChange={e => updatePortGroup(i, { type: e.target.value as PortGroup['type'] })}
+                  style={{ ...inp, flex: 2 }}>
+                  {PORT_TYPES.map(t => <option key={t} value={t}>{t}</option>)}
+                </select>
+                <input type="number" min={0} value={g.count} onChange={e => updatePortGroup(i, { count: +e.target.value })}
+                  style={{ ...inp, flex: 1 }}/>
+                <button onClick={() => removePortGroup(i)}
+                  style={{ padding: '0 8px', border: '1px solid #fca5a5', borderRadius: 4, color: '#dc2626', cursor: 'pointer', background: '#fff' }}>✕</button>
+              </div>
+            ))}
+            <button onClick={addPortGroup}
+              style={{ width: '100%', padding: '5px 0', fontSize: 11, border: '1px dashed #d1d5db', borderRadius: 4, cursor: 'pointer', color: '#6b7280', background: '#f9fafb' }}>
+              + 포트 그룹 추가 (예: RJ45 48개 + SFP+ 4개)
+            </button>
+          </div>
           {/* 앞면 이미지 선택/업로드 */}
           <div>
             <label style={lbl}>앞면 이미지</label>

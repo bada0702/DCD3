@@ -5,3 +5,6 @@ dist-app/
 release/
 release-build/
 out/
+.gstack/
+dev-server.log
+dev-server.pid

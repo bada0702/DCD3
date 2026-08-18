@@ -1,11 +1,19 @@
 import { useState, useMemo } from 'react'
 import { useProjectStore } from '@/store/projectStore'
 import { exportConnectionsToCSV } from '@/db/db'
-import { suggestCableType } from '@/lib/cabling'
+import { suggestCableType, portFamily } from '@/lib/cabling'
 import { CAT_COLOR } from '@/lib/utils'
 import type { Asset, CableType, Port } from '@/types'
 
+// 자산의 미사용 포트를 인덱스 순으로.
+function freePorts(asset: Asset | undefined): Port[] {
+  return (asset?.portList ?? []).filter(p => !p.used).sort((a, b) => a.index - b.index)
+}
+
 const CABLE_TYPES: CableType[] = ['UTP-Cat6', 'UTP-Cat6a', 'Fiber-OM3', 'Fiber-OM4', 'DAC', 'AOC', 'Power-Cord']
+
+// FC(SAN)와 LAN 포트를 색으로 구분 — 케이블링 화면에서 한눈에 갈리게
+const FAMILY_COLOR: Record<'LAN' | 'FC' | 'Power', string> = { LAN: '#93c5fd', FC: '#c4b5fd', Power: '#fcd34d' }
 
 type Pick = { assetId: string; portIndex: number } | null
 
@@ -14,14 +22,22 @@ const inp: React.CSSProperties = { padding: '5px 8px', border: '1px solid #d1d5d
 export function CablingView() {
   const project = useProjectStore(s => s.project)
   const addConnection = useProjectStore(s => s.addConnection)
+  const updateConnection = useProjectStore(s => s.updateConnection)
   const removeConnection = useProjectStore(s => s.removeConnection)
 
-  const [picking, setPicking] = useState<'A' | 'B' | null>(null)
   const [pickA, setPickA] = useState<Pick>(null)
   const [pickB, setPickB] = useState<Pick>(null)
   const [cableType, setCableType] = useState<CableType>('UTP-Cat6a')
   const [openRackId, setOpenRackId] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
+
+  // 일괄 연결(장비 A/B의 빈 포트를 인덱스 순서대로 한번에 잇기) — 패치패널↔스위치처럼
+  // 포트가 여러 개 나란히 대응될 때 하나씩 연결하는 수고를 줄인다.
+  const [bulkA, setBulkA] = useState('')
+  const [bulkB, setBulkB] = useState('')
+  const [bulkCableType, setBulkCableType] = useState<CableType>('UTP-Cat6a')
+  const [bulkCount, setBulkCount] = useState(1)
+  const [bulkMsg, setBulkMsg] = useState<string | null>(null)
 
   const mountedAssets = useMemo(() => {
     if (!project) return [] as (Asset & { rackName: string; uStart: number })[]
@@ -41,12 +57,16 @@ export function CablingView() {
   const assetLabel = (id: string) => project.assets.find(a => a.id === id)?.assetNumber ?? id
   const findAsset = (id: string) => project.assets.find(a => a.id === id)
 
+  // 포트를 바로 클릭해서 A→B 순서로 지정한다(예전의 "A 포트 선택" 모드 버튼을 먼저
+  // 눌러야 하는 단계를 없앰). 이미 고른 포트를 다시 클릭하면 그 슬롯만 취소되고,
+  // A·B가 이미 다 찬 상태에서 또 클릭하면 그 포트를 새 A로 삼아 다시 시작한다.
   function handlePortClick(assetId: string, portIndex: number, port: Port) {
-    if (!picking) return
     if (port.used) return
-    if (picking === 'A') { setPickA({ assetId, portIndex }); setPicking(null) }
-    else { setPickB({ assetId, portIndex }); setPicking(null) }
-    setError(null)
+    if (pickA?.assetId === assetId && pickA.portIndex === portIndex) { setPickA(null); return }
+    if (pickB?.assetId === assetId && pickB.portIndex === portIndex) { setPickB(null); return }
+    if (!pickA) { setPickA({ assetId, portIndex }); setError(null); return }
+    if (!pickB) { setPickB({ assetId, portIndex }); setError(null); return }
+    setPickA({ assetId, portIndex }); setPickB(null); setError(null)
   }
 
   function tryConnect() {
@@ -59,6 +79,24 @@ export function CablingView() {
   const suggested = pickA && pickB
     ? suggestCableType(findAsset(pickA.assetId)?.portList?.[pickA.portIndex]?.type ?? 'RJ45', findAsset(pickB.assetId)?.portList?.[pickB.portIndex]?.type ?? 'RJ45')
     : null
+
+  // 일괄 연결: 장비 A/B의 빈 포트를 인덱스 순서대로 최대 bulkCount개까지 한번에 연결.
+  const bulkFreeA = freePorts(findAsset(bulkA))
+  const bulkFreeB = freePorts(findAsset(bulkB))
+  const bulkMax = Math.min(bulkFreeA.length, bulkFreeB.length)
+  const bulkSuggested = bulkMax > 0 ? suggestCableType(bulkFreeA[0].type, bulkFreeB[0].type) : null
+  const bulkCountClamped = Math.min(Math.max(1, bulkCount), Math.max(1, bulkMax))
+
+  function runBulkConnect() {
+    if (!bulkA || !bulkB || bulkMax === 0) return
+    const n = bulkCountClamped
+    let ok = 0
+    for (let i = 0; i < n; i++) {
+      const r = addConnection(bulkA, bulkFreeA[i].index, bulkB, bulkFreeB[i].index, bulkCableType)
+      if (r.ok) ok++
+    }
+    setBulkMsg(ok === n ? `${ok}개 연결 완료` : `${ok}/${n}개 연결 완료(일부 실패)`)
+  }
 
   return (
     <div style={{ display: 'flex', height: '100%', minHeight: 0 }}>
@@ -90,17 +128,16 @@ export function CablingView() {
                             {asset.portList.map(p => {
                               const isSelA = pickA?.assetId === asset.id && pickA.portIndex === p.index
                               const isSelB = pickB?.assetId === asset.id && pickB.portIndex === p.index
-                              const disabled = p.used || !picking
                               return (
                                 <div key={p.index}
-                                  title={`포트 ${p.index + 1} (${p.type})${p.used ? ' · 사용중' : ''}`}
+                                  title={`포트 ${p.index + 1} (${p.label ? p.label + ' · ' : ''}${p.type})${p.used ? ' · 사용중' : ''}`}
                                   onClick={() => handlePortClick(asset.id, p.index, p)}
                                   style={{
                                     width: 20, height: 16, fontSize: 8, display: 'flex', alignItems: 'center', justifyContent: 'center',
-                                    borderRadius: 2, cursor: disabled && !isSelA && !isSelB ? 'not-allowed' : 'pointer',
-                                    background: isSelA ? '#2563eb' : isSelB ? '#16a34a' : p.used ? '#d1d5db' : picking ? '#bfdbfe' : '#e5e7eb',
+                                    borderRadius: 2, cursor: p.used && !isSelA && !isSelB ? 'not-allowed' : 'pointer',
+                                    background: isSelA ? '#2563eb' : isSelB ? '#16a34a' : p.used ? '#d1d5db' : FAMILY_COLOR[portFamily(p.type)],
                                     color: (isSelA || isSelB) ? '#fff' : '#374151',
-                                    border: '1px solid ' + (p.used ? '#9ca3af' : '#93c5fd'),
+                                    border: '1px solid ' + (p.used ? '#9ca3af' : FAMILY_COLOR[portFamily(p.type)]),
                                   }}>
                                   {p.index + 1}
                                 </div>
@@ -121,19 +158,19 @@ export function CablingView() {
 
       {/* 우: 연결 만들기 + 목록 */}
       <div style={{ flex: 1, display: 'flex', flexDirection: 'column', minHeight: 0 }}>
-        {/* 연결 만들기 */}
+        {/* 연결 만들기 — 왼쪽 포트 목록에서 빈 포트를 바로 두 번 클릭하면 A→B로 채워진다 */}
         <div style={{ padding: '12px 16px', borderBottom: '1px solid #e5e7eb' }}>
-          <div style={{ fontWeight: 600, fontSize: 13, marginBottom: 8 }}>새 케이블 연결</div>
+          <div style={{ fontWeight: 600, fontSize: 13, marginBottom: 8 }}>새 케이블 연결 <span style={{ fontWeight: 400, color: '#9ca3af' }}>— 왼쪽에서 포트 두 개를 클릭하세요</span></div>
           <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
-            <button onClick={() => setPicking('A')}
-              style={{ ...inp, background: picking === 'A' ? '#2563eb' : pickA ? '#eff6ff' : '#fff', color: picking === 'A' ? '#fff' : '#111', cursor: 'pointer' }}>
-              {pickA ? `A: ${assetLabel(pickA.assetId)} #${pickA.portIndex + 1}` : picking === 'A' ? '포트 클릭…' : 'A 포트 선택'}
-            </button>
+            <span style={{ ...inp, background: pickA ? '#eff6ff' : '#fff', color: pickA ? '#2563eb' : '#9ca3af', cursor: pickA ? 'pointer' : 'default' }}
+              onClick={() => pickA && setPickA(null)}>
+              {pickA ? `A: ${assetLabel(pickA.assetId)} #${pickA.portIndex + 1} (클릭시 취소)` : 'A 포트 클릭 대기'}
+            </span>
             <span style={{ color: '#9ca3af' }}>—</span>
-            <button onClick={() => setPicking('B')}
-              style={{ ...inp, background: picking === 'B' ? '#16a34a' : pickB ? '#f0fdf4' : '#fff', color: picking === 'B' ? '#fff' : '#111', cursor: 'pointer' }}>
-              {pickB ? `B: ${assetLabel(pickB.assetId)} #${pickB.portIndex + 1}` : picking === 'B' ? '포트 클릭…' : 'B 포트 선택'}
-            </button>
+            <span style={{ ...inp, background: pickB ? '#f0fdf4' : '#fff', color: pickB ? '#16a34a' : '#9ca3af', cursor: pickB ? 'pointer' : 'default' }}
+              onClick={() => pickB && setPickB(null)}>
+              {pickB ? `B: ${assetLabel(pickB.assetId)} #${pickB.portIndex + 1} (클릭시 취소)` : 'B 포트 클릭 대기'}
+            </span>
             <select value={cableType} onChange={e => setCableType(e.target.value as CableType)} style={inp}>
               {CABLE_TYPES.map(t => <option key={t} value={t}>{t}</option>)}
             </select>
@@ -148,6 +185,38 @@ export function CablingView() {
             </button>
           </div>
           {error && <div style={{ marginTop: 8, fontSize: 12, color: '#dc2626' }}>{error}</div>}
+        </div>
+
+        {/* 일괄 연결 — 패치패널↔스위치처럼 여러 포트가 나란히 대응될 때 한번에 잇기 */}
+        <div style={{ padding: '12px 16px', borderBottom: '1px solid #e5e7eb' }}>
+          <div style={{ fontWeight: 600, fontSize: 13, marginBottom: 8 }}>일괄 연결 <span style={{ fontWeight: 400, color: '#9ca3af' }}>— 두 장비의 빈 포트를 순서대로 한번에 연결</span></div>
+          <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
+            <select value={bulkA} onChange={e => { setBulkA(e.target.value); setBulkMsg(null) }} style={{ ...inp, maxWidth: 180 }}>
+              <option value="">장비 A</option>
+              {mountedAssets.map(a => <option key={a.id} value={a.id}>{a.rackName} U{a.uStart} {a.assetNumber}</option>)}
+            </select>
+            <span style={{ color: '#9ca3af' }}>—</span>
+            <select value={bulkB} onChange={e => { setBulkB(e.target.value); setBulkMsg(null) }} style={{ ...inp, maxWidth: 180 }}>
+              <option value="">장비 B</option>
+              {mountedAssets.map(a => <option key={a.id} value={a.id}>{a.rackName} U{a.uStart} {a.assetNumber}</option>)}
+            </select>
+            <input type="number" min={1} max={Math.max(1, bulkMax)} value={bulkCountClamped}
+              onChange={e => setBulkCount(Number(e.target.value) || 1)} style={{ ...inp, width: 56 }} />
+            <span style={{ fontSize: 12, color: '#9ca3af' }}>개 (최대 {bulkMax})</span>
+            <select value={bulkCableType} onChange={e => setBulkCableType(e.target.value as CableType)} style={inp}>
+              {CABLE_TYPES.map(t => <option key={t} value={t}>{t}</option>)}
+            </select>
+            {bulkSuggested && bulkSuggested !== bulkCableType && (
+              <button onClick={() => setBulkCableType(bulkSuggested)} style={{ ...inp, cursor: 'pointer', color: '#2563eb', borderColor: '#93c5fd' }}>
+                추천: {bulkSuggested} 적용
+              </button>
+            )}
+            <button onClick={runBulkConnect} disabled={bulkMax === 0}
+              style={{ ...inp, background: bulkMax === 0 ? '#e5e7eb' : '#2563eb', color: bulkMax === 0 ? '#9ca3af' : '#fff', border: 'none', cursor: bulkMax === 0 ? 'not-allowed' : 'pointer', fontWeight: 600 }}>
+              일괄 연결
+            </button>
+          </div>
+          {bulkMsg && <div style={{ marginTop: 8, fontSize: 12, color: '#16a34a' }}>{bulkMsg}</div>}
         </div>
 
         {/* 목록 */}
@@ -174,29 +243,50 @@ export function CablingView() {
                 <tr style={{ textAlign: 'left', color: '#6b7280', borderBottom: '1px solid #e5e7eb' }}>
                   <th style={{ padding: '6px 4px' }}>A</th>
                   <th style={{ padding: '6px 4px' }}>B</th>
-                  <th style={{ padding: '6px 4px' }}>타입</th>
+                  <th style={{ padding: '6px 4px' }}>포트타입</th>
+                  <th style={{ padding: '6px 4px' }}>케이블</th>
                   <th style={{ padding: '6px 4px' }}>길이</th>
                   <th style={{ padding: '6px 4px' }}>낭비</th>
                   <th style={{ padding: '6px 4px' }}>배선</th>
-                  <th style={{ padding: '6px 4px' }}></th>
+                  <th style={{ padding: '6px 4px' }}>작업</th>
                 </tr>
               </thead>
               <tbody>
-                {project.connections.map(c => (
+                {project.connections.map(c => {
+                  const portType = findAsset(c.assetA)?.portList?.[c.portA]?.type
+                  const family = portType ? portFamily(portType) : null
+                  return (
                   <tr key={c.id} style={{ borderBottom: '1px solid #f3f4f6' }}>
                     <td style={{ padding: '6px 4px' }}>{assetLabel(c.assetA)} #{c.portA + 1}</td>
                     <td style={{ padding: '6px 4px' }}>{assetLabel(c.assetB)} #{c.portB + 1}</td>
-                    <td style={{ padding: '6px 4px' }}>{c.cableType}</td>
+                    <td style={{ padding: '6px 4px' }}>
+                      {portType && family && (
+                        <span style={{ padding: '1px 6px', borderRadius: 3, fontSize: 10, background: FAMILY_COLOR[family], color: '#111' }}>
+                          {portType}
+                        </span>
+                      )}
+                    </td>
+                    <td style={{ padding: '6px 4px' }}>
+                      <select value={c.cableType} onChange={e => updateConnection(c.id, { cableType: e.target.value as CableType })}
+                        style={{ ...inp, padding: '2px 4px', fontSize: 12 }}>
+                        {CABLE_TYPES.map(t => <option key={t} value={t}>{t}</option>)}
+                      </select>
+                    </td>
                     <td style={{ padding: '6px 4px' }}>{(c.stockMm / 1000).toFixed(1)}m</td>
                     <td style={{ padding: '6px 4px' }}>{(c.wasteMm / 1000).toFixed(1)}m</td>
                     <td style={{ padding: '6px 4px' }}>
                       {c.routed ? <span style={{ color: '#16a34a' }}>배선</span> : <span style={{ color: '#dc2626' }}>미배선</span>}
                     </td>
                     <td style={{ padding: '6px 4px' }}>
-                      <button onClick={() => removeConnection(c.id)} style={{ border: 'none', background: 'none', color: '#dc2626', cursor: 'pointer' }}>×</button>
+                      <button
+                        onClick={() => { if (confirm(`${assetLabel(c.assetA)} #${c.portA + 1} — ${assetLabel(c.assetB)} #${c.portB + 1} 연결을 삭제할까요?`)) removeConnection(c.id) }}
+                        style={{ border: '1px solid #fecaca', background: '#fff', color: '#dc2626', borderRadius: 4, padding: '2px 8px', fontSize: 11, cursor: 'pointer' }}>
+                        삭제
+                      </button>
                     </td>
                   </tr>
-                ))}
+                  )
+                })}
               </tbody>
             </table>
           )}

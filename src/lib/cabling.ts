@@ -28,6 +28,15 @@ export function portFamily(type: PortType): 'LAN' | 'FC' | 'Power' {
   return 'LAN'
 }
 
+// 케이블링 화면·시트에서 자산을 가리킬 때 쓰는 이름 — 자산번호보다 서버명/호스트명이
+// 실무에서 더 유용하므로 우선한다. 둘 다 있으면 "서버명(호스트명)", 하나만 있으면 그것,
+// 둘 다 비어있으면(구자산·네트워크장비 등) 자산번호로 대체한다.
+export function assetDisplayName(asset: Pick<Asset, 'assetNumber' | 'serverName' | 'hostname'> | undefined): string {
+  if (!asset) return ''
+  if (asset.serverName && asset.hostname) return `${asset.serverName}(${asset.hostname})`
+  return asset.serverName || asset.hostname || asset.assetNumber
+}
+
 export const CABLE_TYPES: CableType[] = ['UTP-Cat6', 'UTP-Cat6a', 'Fiber-OM3', 'Fiber-OM4', 'DAC', 'AOC', 'Power-Cord']
 
 // 포트 타입 조합 → 추천 케이블 타입. 짝이 안 맞으면(예: RJ45↔SFP+) null — 강제 추천하지 않는다.

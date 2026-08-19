@@ -52,10 +52,11 @@ function nearestTrayHeight(project: FloorProject, posA: THREE.Vector3, posB: THR
   return best?.cablePath === 'underfloor' ? -0.727 : 3.2
 }
 
-// 실측 배선 규칙: 랙 뒤(또는 앞)로 15cm 나온 뒤 오른쪽 모서리로 30cm 이동해서 그 지점에서
-// 트레이 높이까지 오르내린다. tileW/tileD가 TILE_MM(=600mm)=1 world unit이므로 mm를
-// 그대로 나눠 world 단위로 바꾼다.
-const BACK_UNITS = 150 / TILE_MM
+// 실측 배선 규칙: 랙 뒤로 1m(케이블 여유 구간) 나온 뒤 오른쪽 모서리로 30cm 이동해서 그
+// 지점에서 트레이 높이까지 오르내린다. 전면 포트 장비(네트워크류)는 앞으로 15cm만 나와
+// 측면을 돌아 후면 모서리로 합류한다. tileW/tileD가 TILE_MM(=600mm)=1 world unit이므로
+// mm를 그대로 나눠 world 단위로 바꾼다.
+const BACK_UNITS = 1000 / TILE_MM
 const FRONT_UNITS = 150 / TILE_MM
 const SIDE_UNITS = 300 / TILE_MM
 

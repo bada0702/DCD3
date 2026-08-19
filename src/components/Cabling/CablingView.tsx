@@ -1,13 +1,19 @@
 import { useState, useMemo } from 'react'
 import { useProjectStore } from '@/store/projectStore'
 import { exportConnectionsToCSV } from '@/db/db'
-import { suggestCableType, portFamily } from '@/lib/cabling'
+import { suggestCableType, portFamily, assetDisplayName } from '@/lib/cabling'
 import { CAT_COLOR } from '@/lib/utils'
 import type { Asset, CableType, Port } from '@/types'
 
 // 자산의 미사용 포트를 인덱스 순으로.
 function freePorts(asset: Asset | undefined): Port[] {
   return (asset?.portList ?? []).filter(p => !p.used).sort((a, b) => a.index - b.index)
+}
+
+// 기존 커넥션의 포트를 다른 포트로 바꿀 때 고를 수 있는 목록 — 지금 물려있는 포트 자신 +
+// 그 자산의 나머지 빈 포트. (이미 다른 커넥션이 쓰는 포트는 제외)
+function editablePorts(asset: Asset | undefined, currentIndex: number): Port[] {
+  return (asset?.portList ?? []).filter(p => !p.used || p.index === currentIndex).sort((a, b) => a.index - b.index)
 }
 
 const CABLE_TYPES: CableType[] = ['UTP-Cat6', 'UTP-Cat6a', 'Fiber-OM3', 'Fiber-OM4', 'DAC', 'AOC', 'Power-Cord']
@@ -54,8 +60,12 @@ export function CablingView() {
 
   if (!project) return null
 
-  const assetLabel = (id: string) => project.assets.find(a => a.id === id)?.assetNumber ?? id
   const findAsset = (id: string) => project.assets.find(a => a.id === id)
+  const assetLabel = (id: string) => assetDisplayName(findAsset(id)) || id
+  const assetU = (id: string) => {
+    const dev = project.devices.find(d => d.id === findAsset(id)?.deviceId)
+    return dev ? `U${dev.uStart}` : '-'
+  }
 
   // 포트를 바로 클릭해서 A→B 순서로 지정한다(예전의 "A 포트 선택" 모드 버튼을 먼저
   // 눌러야 하는 단계를 없앰). 이미 고른 포트를 다시 클릭하면 그 슬롯만 취소되고,
@@ -112,14 +122,14 @@ export function CablingView() {
               </div>
               {openRackId === rack.id && (
                 <div style={{ padding: '4px 12px 10px' }}>
-                  {project.devices.filter(d => d.rackId === rack.id).map(d => {
+                  {project.devices.filter(d => d.rackId === rack.id).sort((a, b) => b.uStart - a.uStart).map(d => {
                     const asset = project.assets.find(a => a.deviceId === d.id)
                     if (!asset) return null
                     return (
                       <div key={d.id} style={{ marginBottom: 8 }}>
                         <div style={{ fontSize: 11, color: '#374151', marginBottom: 3 }}>
                           <span style={{ display: 'inline-block', width: 8, height: 8, borderRadius: 2, background: CAT_COLOR[d.category] ?? '#888', marginRight: 5 }}/>
-                          U{d.uStart} {asset.assetNumber}
+                          U{d.uStart} {assetDisplayName(asset)}
                         </div>
                         {!asset.portList?.length ? (
                           <div style={{ fontSize: 10, color: '#9ca3af', paddingLeft: 13 }}>포트 없음</div>
@@ -193,12 +203,12 @@ export function CablingView() {
           <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
             <select value={bulkA} onChange={e => { setBulkA(e.target.value); setBulkMsg(null) }} style={{ ...inp, maxWidth: 180 }}>
               <option value="">장비 A</option>
-              {mountedAssets.map(a => <option key={a.id} value={a.id}>{a.rackName} U{a.uStart} {a.assetNumber}</option>)}
+              {mountedAssets.map(a => <option key={a.id} value={a.id}>{a.rackName} U{a.uStart} {assetDisplayName(a)}</option>)}
             </select>
             <span style={{ color: '#9ca3af' }}>—</span>
             <select value={bulkB} onChange={e => { setBulkB(e.target.value); setBulkMsg(null) }} style={{ ...inp, maxWidth: 180 }}>
               <option value="">장비 B</option>
-              {mountedAssets.map(a => <option key={a.id} value={a.id}>{a.rackName} U{a.uStart} {a.assetNumber}</option>)}
+              {mountedAssets.map(a => <option key={a.id} value={a.id}>{a.rackName} U{a.uStart} {assetDisplayName(a)}</option>)}
             </select>
             <input type="number" min={1} max={Math.max(1, bulkMax)} value={bulkCountClamped}
               onChange={e => setBulkCount(Number(e.target.value) || 1)} style={{ ...inp, width: 56 }} />
@@ -224,7 +234,7 @@ export function CablingView() {
           <div style={{ fontWeight: 600, fontSize: 13 }}>케이블 시트 ({project.connections.length})</div>
           <button
             onClick={() => {
-              const csv = exportConnectionsToCSV(project.connections, project.assets)
+              const csv = exportConnectionsToCSV(project.connections, project.assets, project.devices)
               const a = document.createElement('a')
               a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }))
               a.download = (project.name || 'dc') + '_cabling.csv'
@@ -234,17 +244,22 @@ export function CablingView() {
             CSV로 내보내기
           </button>
         </div>
-        <div style={{ flex: 1, overflowY: 'auto', padding: '0 16px 16px' }}>
+        <div style={{ flex: 1, overflow: 'auto', padding: '0 16px 16px' }}>
           {project.connections.length === 0 ? (
             <div style={{ padding: 30, textAlign: 'center', color: '#9ca3af', fontSize: 12 }}>등록된 커넥션이 없습니다.</div>
           ) : (
-            <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 12 }}>
+            <table style={{ width: '100%', minWidth: 920, borderCollapse: 'collapse', fontSize: 12 }}>
               <thead>
                 <tr style={{ textAlign: 'left', color: '#6b7280', borderBottom: '1px solid #e5e7eb' }}>
-                  <th style={{ padding: '6px 4px' }}>A</th>
-                  <th style={{ padding: '6px 4px' }}>B</th>
-                  <th style={{ padding: '6px 4px' }}>포트타입</th>
-                  <th style={{ padding: '6px 4px' }}>케이블</th>
+                  <th style={{ padding: '6px 4px' }}>A(서버명/호스트명)</th>
+                  <th style={{ padding: '6px 4px' }}>A U위치</th>
+                  <th style={{ padding: '6px 4px' }}>A포트</th>
+                  <th style={{ padding: '6px 4px' }}>A포트타입</th>
+                  <th style={{ padding: '6px 4px' }}>B(서버명/호스트명)</th>
+                  <th style={{ padding: '6px 4px' }}>B U위치</th>
+                  <th style={{ padding: '6px 4px' }}>B포트</th>
+                  <th style={{ padding: '6px 4px' }}>B포트타입</th>
+                  <th style={{ padding: '6px 4px' }}>케이블타입</th>
                   <th style={{ padding: '6px 4px' }}>길이</th>
                   <th style={{ padding: '6px 4px' }}>낭비</th>
                   <th style={{ padding: '6px 4px' }}>배선</th>
@@ -253,19 +268,39 @@ export function CablingView() {
               </thead>
               <tbody>
                 {project.connections.map(c => {
-                  const portType = findAsset(c.assetA)?.portList?.[c.portA]?.type
-                  const family = portType ? portFamily(portType) : null
+                  const assetAObj = findAsset(c.assetA)
+                  const assetBObj = findAsset(c.assetB)
+                  const portTypeA = assetAObj?.portList?.[c.portA]?.type
+                  const portTypeB = assetBObj?.portList?.[c.portB]?.type
+                  const portTypeBadge = (portType: typeof portTypeA) => portType && (
+                    <span style={{ padding: '1px 6px', borderRadius: 3, fontSize: 10, background: FAMILY_COLOR[portFamily(portType)], color: '#111' }}>
+                      {portType}
+                    </span>
+                  )
+                  const changePort = (side: 'portA' | 'portB', index: number) => {
+                    const r = updateConnection(c.id, side === 'portA' ? { portA: index } : { portB: index })
+                    if (!r.ok) alert(r.reason ?? '포트를 바꿀 수 없습니다.')
+                  }
                   return (
                   <tr key={c.id} style={{ borderBottom: '1px solid #f3f4f6' }}>
-                    <td style={{ padding: '6px 4px' }}>{assetLabel(c.assetA)} #{c.portA + 1}</td>
-                    <td style={{ padding: '6px 4px' }}>{assetLabel(c.assetB)} #{c.portB + 1}</td>
+                    <td style={{ padding: '6px 4px' }}>{assetLabel(c.assetA)}</td>
+                    <td style={{ padding: '6px 4px' }}>{assetU(c.assetA)}</td>
                     <td style={{ padding: '6px 4px' }}>
-                      {portType && family && (
-                        <span style={{ padding: '1px 6px', borderRadius: 3, fontSize: 10, background: FAMILY_COLOR[family], color: '#111' }}>
-                          {portType}
-                        </span>
-                      )}
+                      <select value={c.portA} onChange={e => changePort('portA', Number(e.target.value))}
+                        style={{ ...inp, padding: '2px 4px', fontSize: 12 }}>
+                        {editablePorts(assetAObj, c.portA).map(p => <option key={p.index} value={p.index}>#{p.index + 1}</option>)}
+                      </select>
                     </td>
+                    <td style={{ padding: '6px 4px' }}>{portTypeBadge(portTypeA)}</td>
+                    <td style={{ padding: '6px 4px' }}>{assetLabel(c.assetB)}</td>
+                    <td style={{ padding: '6px 4px' }}>{assetU(c.assetB)}</td>
+                    <td style={{ padding: '6px 4px' }}>
+                      <select value={c.portB} onChange={e => changePort('portB', Number(e.target.value))}
+                        style={{ ...inp, padding: '2px 4px', fontSize: 12 }}>
+                        {editablePorts(assetBObj, c.portB).map(p => <option key={p.index} value={p.index}>#{p.index + 1}</option>)}
+                      </select>
+                    </td>
+                    <td style={{ padding: '6px 4px' }}>{portTypeBadge(portTypeB)}</td>
                     <td style={{ padding: '6px 4px' }}>
                       <select value={c.cableType} onChange={e => updateConnection(c.id, { cableType: e.target.value as CableType })}
                         style={{ ...inp, padding: '2px 4px', fontSize: 12 }}>

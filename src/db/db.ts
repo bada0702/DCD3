@@ -1,5 +1,6 @@
 import Dexie, { Table } from 'dexie'
-import type { Asset, FloorProject, DeviceSpec } from '@/types'
+import type { Asset, Device, FloorProject, DeviceSpec } from '@/types'
+import { assetDisplayName } from '@/lib/cabling'
 
 export interface DeviceImage {
   id: string
@@ -127,28 +128,34 @@ export function importAssetsFromCSV(csv: string): Omit<import('@/types').Asset, 
 
 // ── 케이블 시트 CSV export ──────────────────────────────────
 const CABLE_HEADERS = [
-  'fromAsset', 'fromPort', 'fromPortType', 'toAsset', 'toPort', 'toPortType', 'cableType',
+  'fromAsset', 'fromU', 'fromPort', 'fromPortType', 'toAsset', 'toU', 'toPort', 'toPortType', 'cableType',
   'lengthM', 'wasteM', 'routed',
 ]
 
 export function exportConnectionsToCSV(
   connections: import('@/types').Connection[],
   assets: import('@/types').Asset[],
+  devices: Device[],
 ): string {
   const escape = (v: unknown) => {
     const s = String(v ?? '')
     return s.includes(',') || s.includes('"') || s.includes('\n') ? `"${s.replace(/"/g, '""')}"` : s
   }
-  const assetLabel = (id: string) => assets.find(a => a.id === id)?.assetNumber ?? id
+  const findAsset = (id: string) => assets.find(a => a.id === id)
+  const assetLabel = (id: string) => assetDisplayName(findAsset(id)) || id
+  const assetU = (id: string) => {
+    const dev = devices.find(d => d.id === findAsset(id)?.deviceId)
+    return dev ? `U${dev.uStart}` : ''
+  }
   const portLabel = (assetId: string, portIndex: number) => {
-    const port = assets.find(a => a.id === assetId)?.portList?.[portIndex]
+    const port = findAsset(assetId)?.portList?.[portIndex]
     return port ? (port.label ? `${port.label} (${port.type})` : port.type) : ''
   }
   const rows = [
     CABLE_HEADERS.join(','),
     ...connections.map(c => [
-      assetLabel(c.assetA), c.portA + 1, portLabel(c.assetA, c.portA),
-      assetLabel(c.assetB), c.portB + 1, portLabel(c.assetB, c.portB), c.cableType,
+      assetLabel(c.assetA), assetU(c.assetA), c.portA + 1, portLabel(c.assetA, c.portA),
+      assetLabel(c.assetB), assetU(c.assetB), c.portB + 1, portLabel(c.assetB, c.portB), c.cableType,
       (c.stockMm / 1000).toFixed(1), (c.wasteMm / 1000).toFixed(1), c.routed ? '배선' : '미배선',
     ].map(escape).join(','))
   ]

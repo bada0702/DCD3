@@ -61,6 +61,15 @@ export default function App() {
     })
   }, [])
 
+  // 저장 안 한 변경사항이 있는 채로 새로고침/닫기 하면 랙·자산·케이블링이 통째로
+  // 날아간다 — 브라우저 확인창으로 한 번 더 막는다.
+  useEffect(() => {
+    if (!isDirty) return
+    const handler = (e: BeforeUnloadEvent) => { e.preventDefault(); e.returnValue = '' }
+    window.addEventListener('beforeunload', handler)
+    return () => window.removeEventListener('beforeunload', handler)
+  }, [isDirty])
+
   // ── JSON 내보내기 (평면도+라이브러리+자산 통합) ──────────────
   const handleExportJson = async () => {
     if (!project) return

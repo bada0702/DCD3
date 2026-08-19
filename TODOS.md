@@ -1,5 +1,19 @@
 # TODOS
 
+## QA
+
+### Escape 키로 모달이 안 닫힘
+
+**What:** 자산 수정 모달 등에서 `Escape` 키 입력이 무시됨(X 버튼 클릭은 정상).
+
+**Why:** 다른 웹 모달 관례(Escape로 닫기)와 어긋나 사소하지만 반복적인 마찰이 있음.
+
+**Context:** `/qa` 실행(2026-08-19, `.gstack/qa-reports/qa-report-localhost-2026-08-19.md` ISSUE-002)에서 발견. Standard 티어라 이번엔 수정하지 않고 defer.
+
+**Effort:** S
+**Priority:** P3
+**Depends on:** 없음
+
 ## Cabling
 
 ### 패치패널 중간 홉 모델링

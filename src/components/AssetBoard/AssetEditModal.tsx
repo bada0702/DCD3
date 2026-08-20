@@ -7,7 +7,7 @@ import { PORT_TYPES } from '@/lib/cabling'
 import type { Asset, AssetStatus, DeviceSpec, DeviceCategory, PortType, Port } from '@/types'
 
 const DEPTS = ['IT인프라팀','네트워크팀','서버운영팀','보안팀','개발팀']
-const STATUSES: AssetStatus[] = ['운영','점검','미사용','폐기']
+const STATUSES: AssetStatus[] = ['운영','점검','미사용','폐기','이전대상']
 const inp: React.CSSProperties = { padding:'5px 8px', border:'1px solid #d1d5db', borderRadius:4, fontSize:13, width:'100%', boxSizing:'border-box' }
 
 export function AssetEditModal({ initial, presetSpec, onClose }: {

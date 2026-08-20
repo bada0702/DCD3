@@ -36,7 +36,7 @@ export function AssetBoard() {
           !(a.hostname ?? '').toLowerCase().includes(q) &&
           !(a.ip ?? '').toLowerCase().includes(q)) return false
       if (filters.length) {
-        const ok = filters.some(f => ['운영','점검','미사용','폐기'].includes(f))
+        const ok = filters.some(f => ['운영','점검','미사용','폐기','이전대상'].includes(f))
           ? filters.includes(a.status) : true
         if (!ok) return false
       }
@@ -93,7 +93,7 @@ export function AssetBoard() {
           style={{ padding:'5px 10px', border:'1px solid #d1d5db', borderRadius:4, fontSize:12, width:220 }}
         />
         <div style={{ display:'flex', gap:4, flexWrap:'wrap' }}>
-          {(['운영','점검','미사용','폐기'] as AssetStatus[]).map(f => (
+          {(['운영','점검','미사용','폐기','이전대상'] as AssetStatus[]).map(f => (
             <button key={f} onClick={() => toggleFilter(f)}
               style={{ padding:'3px 8px', fontSize:11, borderRadius:12, border:'1px solid',
                 background: filters.includes(f) ? '#2563eb' : '#f3f4f6',

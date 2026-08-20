@@ -21,8 +21,9 @@ export function LibraryPanel() {
   const [selVendor, setSelVendor] = useState('all')
   const [form, setForm] = useState<Partial<DeviceSpec & { id: string }>>({ category: 'Server', u: 1, depth: 500, weight: 10, power: 300, ports: 4 })
   const [editId, setEditId] = useState<string | null>(null)
-  const [imgPickerOpen, setImgPickerOpen] = useState(false)
+  const [imgPickerTarget, setImgPickerTarget] = useState<'frontImageUrl' | 'backImageUrl' | null>(null)
   const fileInputRef = useRef<HTMLInputElement>(null)
+  const uploadTargetRef = useRef<'frontImageUrl' | 'backImageUrl'>('frontImageUrl')
   // 자산 등록 모달
   const [assetSpec, setAssetSpec] = useState<(DeviceSpec & { id: string }) | null>(null)
 
@@ -70,7 +71,7 @@ export function LibraryPanel() {
     setForm({ ...spec }); setEditId(spec.id); setTab('add')
   }
 
-  async function uploadImage(file: File) {
+  async function uploadImage(file: File, target: 'frontImageUrl' | 'backImageUrl') {
     const dataUrl = await new Promise<string>((resolve, reject) => {
       const reader = new FileReader()
       reader.onload = () => resolve(reader.result as string)
@@ -79,15 +80,20 @@ export function LibraryPanel() {
     })
     const img: DeviceImage = { id: 'img-' + Date.now().toString(36), name: file.name, dataUrl, createdAt: new Date().toISOString() }
     await db.deviceImages.put(img)
-    setForm(f => ({ ...f, frontImageUrl: dataUrl }))
-    setImgPickerOpen(false)
+    setForm(f => ({ ...f, [target]: dataUrl }))
+    setImgPickerTarget(null)
   }
 
   async function deleteImage(id: string) {
     await db.deviceImages.delete(id)
     // 사용 중인 이미지면 폼에서도 제거
     const img = deviceImages.find(i => i.id === id)
-    if (img && form.frontImageUrl === img.dataUrl) setForm(f => ({ ...f, frontImageUrl: '' }))
+    if (!img) return
+    setForm(f => ({
+      ...f,
+      frontImageUrl: f.frontImageUrl === img.dataUrl ? '' : f.frontImageUrl,
+      backImageUrl: f.backImageUrl === img.dataUrl ? '' : f.backImageUrl,
+    }))
   }
 
 
@@ -215,31 +221,33 @@ export function LibraryPanel() {
               + 포트 그룹 추가 (예: RJ45 48개 + SFP+ 4개)
             </button>
           </div>
-          {/* 앞면 이미지 선택/업로드 */}
-          <div>
-            <label style={lbl}>앞면 이미지</label>
-            {form.frontImageUrl ? (
-              <div style={{ position: 'relative', marginBottom: 4 }}>
-                <img src={form.frontImageUrl} alt="preview" style={{ width: '100%', height: 48, objectFit: 'cover', borderRadius: 4, border: '1px solid #e5e7eb' }}/>
-                <button onClick={() => setForm(f => ({ ...f, frontImageUrl: '' }))}
-                  style={{ position: 'absolute', top: 2, right: 2, background: 'rgba(0,0,0,.5)', color: '#fff', border: 'none', borderRadius: 3, cursor: 'pointer', fontSize: 11, padding: '1px 5px' }}>✕ 제거</button>
+          {/* 앞면/뒷면 이미지 선택/업로드 — 파일 입력(input)과 업로드 대상은 uploadTargetRef로 공유 */}
+          {([['frontImageUrl', '앞면 이미지'], ['backImageUrl', '뒷면 이미지']] as const).map(([target, label]) => (
+            <div key={target}>
+              <label style={lbl}>{label}</label>
+              {form[target] ? (
+                <div style={{ position: 'relative', marginBottom: 4 }}>
+                  <img src={form[target]} alt="preview" style={{ width: '100%', height: 48, objectFit: 'cover', borderRadius: 4, border: '1px solid #e5e7eb' }}/>
+                  <button onClick={() => setForm(f => ({ ...f, [target]: '' }))}
+                    style={{ position: 'absolute', top: 2, right: 2, background: 'rgba(0,0,0,.5)', color: '#fff', border: 'none', borderRadius: 3, cursor: 'pointer', fontSize: 11, padding: '1px 5px' }}>✕ 제거</button>
+                </div>
+              ) : (
+                <div style={{ color: '#9ca3af', fontSize: 11, marginBottom: 4 }}>선택된 이미지 없음</div>
+              )}
+              <div style={{ display: 'flex', gap: 4 }}>
+                <button onClick={() => setImgPickerTarget(target)}
+                  style={{ flex: 1, padding: '5px 0', fontSize: 11, border: '1px solid #d1d5db', borderRadius: 4, cursor: 'pointer' }}>
+                  저장된 이미지 선택
+                </button>
+                <button onClick={() => { uploadTargetRef.current = target; fileInputRef.current?.click() }}
+                  style={{ flex: 1, padding: '5px 0', fontSize: 11, border: '1px solid #2563eb', borderRadius: 4, cursor: 'pointer', color: '#2563eb' }}>
+                  이미지 업로드
+                </button>
               </div>
-            ) : (
-              <div style={{ color: '#9ca3af', fontSize: 11, marginBottom: 4 }}>선택된 이미지 없음</div>
-            )}
-            <div style={{ display: 'flex', gap: 4 }}>
-              <button onClick={() => setImgPickerOpen(true)}
-                style={{ flex: 1, padding: '5px 0', fontSize: 11, border: '1px solid #d1d5db', borderRadius: 4, cursor: 'pointer' }}>
-                저장된 이미지 선택
-              </button>
-              <button onClick={() => fileInputRef.current?.click()}
-                style={{ flex: 1, padding: '5px 0', fontSize: 11, border: '1px solid #2563eb', borderRadius: 4, cursor: 'pointer', color: '#2563eb' }}>
-                이미지 업로드
-              </button>
-              <input ref={fileInputRef} type="file" accept="image/*" style={{ display: 'none' }}
-                onChange={e => { const f = e.target.files?.[0]; if (f) uploadImage(f); e.target.value = '' }}/>
             </div>
-          </div>
+          ))}
+          <input ref={fileInputRef} type="file" accept="image/*" style={{ display: 'none' }}
+            onChange={e => { const f = e.target.files?.[0]; if (f) uploadImage(f, uploadTargetRef.current); e.target.value = '' }}/>
           <button onClick={save} style={{ padding: '8px 0', background: '#2563eb', color: '#fff', border: 'none', borderRadius: 5, cursor: 'pointer', fontSize: 13, marginTop: 4 }}>
             {editId ? '수정 저장' : '라이브러리에 추가'}
           </button>
@@ -247,19 +255,19 @@ export function LibraryPanel() {
       )}
 
       {/* 이미지 선택 팝업 */}
-      {imgPickerOpen && (
+      {imgPickerTarget && (
         <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,.5)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 3000 }}
-          onClick={() => setImgPickerOpen(false)}>
+          onClick={() => setImgPickerTarget(null)}>
           <div style={{ background: '#fff', borderRadius: 10, width: 420, maxHeight: '80vh', display: 'flex', flexDirection: 'column', padding: 16 }}
             onClick={e => e.stopPropagation()}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 }}>
               <span style={{ fontWeight: 700, fontSize: 14 }}>이미지 선택</span>
               <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
-                <button onClick={() => fileInputRef.current?.click()}
+                <button onClick={() => { uploadTargetRef.current = imgPickerTarget; fileInputRef.current?.click() }}
                   style={{ padding: '4px 10px', fontSize: 11, border: '1px solid #2563eb', borderRadius: 4, cursor: 'pointer', color: '#2563eb' }}>
                   새 이미지 업로드
                 </button>
-                <button onClick={() => setImgPickerOpen(false)} style={{ border: 'none', background: 'none', fontSize: 20, cursor: 'pointer' }}>×</button>
+                <button onClick={() => setImgPickerTarget(null)} style={{ border: 'none', background: 'none', fontSize: 20, cursor: 'pointer' }}>×</button>
               </div>
             </div>
             {deviceImages.length === 0 ? (
@@ -268,7 +276,7 @@ export function LibraryPanel() {
               <div style={{ overflowY: 'auto', display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
                 {deviceImages.map(img => (
                   <div key={img.id} style={{ border: '1px solid #e5e7eb', borderRadius: 6, overflow: 'hidden', cursor: 'pointer', position: 'relative' }}
-                    onClick={() => { setForm(f => ({ ...f, frontImageUrl: img.dataUrl })); setImgPickerOpen(false) }}>
+                    onClick={() => { setForm(f => ({ ...f, [imgPickerTarget]: img.dataUrl })); setImgPickerTarget(null) }}>
                     <img src={img.dataUrl} alt={img.name} style={{ width: '100%', height: 60, objectFit: 'cover', display: 'block' }}/>
                     <div style={{ padding: '4px 6px', fontSize: 10, color: '#374151', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{img.name}</div>
                     <button onClick={e => { e.stopPropagation(); deleteImage(img.id) }}

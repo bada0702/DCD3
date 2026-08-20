@@ -37,7 +37,21 @@ export function assetDisplayName(asset: Pick<Asset, 'assetNumber' | 'serverName'
   return asset.serverName || asset.hostname || asset.assetNumber
 }
 
-export const CABLE_TYPES: CableType[] = ['UTP-Cat6', 'UTP-Cat6a', 'Fiber-OM3', 'Fiber-OM4', 'DAC', 'AOC', 'Power-Cord']
+export const CABLE_TYPES: CableType[] = ['UTP-Cat5', 'UTP-Cat6', 'UTP-Cat6a', 'Fiber-OM2', 'Fiber-OM3', 'Fiber-OM4', 'DAC', 'AOC', 'Power-Cord']
+
+// 케이블타입별 표시 색상 — 케이블 시트 배지와 3D 뷰 양쪽에서 공유(각자 CSS문자열/THREE hex로 변환해서 씀).
+// OM2/OM3/OM4는 실무 광케이블 자켓 색상 규격(OM2=주황, OM3=아쿠아, OM4=에리카바이올렛)을 그대로 따른다.
+export const CABLE_TYPE_COLOR: Record<CableType, string> = {
+  'UTP-Cat5': '#9ca3af',
+  'UTP-Cat6': '#2563eb',
+  'UTP-Cat6a': '#1d4ed8',
+  'Fiber-OM2': '#f97316',
+  'Fiber-OM3': '#06b6d4',
+  'Fiber-OM4': '#8b5cf6',
+  'DAC': '#111827',
+  'AOC': '#14b8a6',
+  'Power-Cord': '#374151',
+}
 
 // 포트 타입 조합 → 추천 케이블 타입. 짝이 안 맞으면(예: RJ45↔SFP+) null — 강제 추천하지 않는다.
 export function suggestCableType(a: PortType, b: PortType): CableType | null {
@@ -107,14 +121,25 @@ function dist3(a: Point3, b: Point3): number {
   return Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z)
 }
 
+// 90°/270° 회전된 설비는 중심은 그대로지만 화면상 폭/높이가 뒤바뀐다(Properties.tsx의
+// rotateEquipFlush와 동일한 판정). 인접성 판정에 미회전 w/h를 그대로 쓰면 코너를 돌기 위해
+// 회전시켜 맞닿아 있는 트레이도 안 이어진 것으로 오판해 라우팅이 통째로 실패한다.
+function rotatedBox(e: FloorEquip): { x: number; y: number; w: number; h: number } {
+  const swapped = (((e.rotation % 180) + 180) % 180) === 90
+  const w = swapped ? e.h : e.w, h = swapped ? e.w : e.h
+  const cx = e.x + e.w / 2, cy = e.y + e.h / 2
+  return { x: cx - w / 2, y: cy - h / 2, w, h }
+}
+
 // ── 트레이 인접 그래프 (기하학적 자동 추론) ───────────────────
 // Scene3D의 문-벽 인접 판정(중심점-직선 거리 임계값)과 같은 방식으로,
 // 두 트레이 사각형이 TRAY_ADJACENCY_TOL 타일 이내로 겹치거나 맞닿으면 '연결됨'으로 본다.
 function rectsAdjacent(a: FloorEquip, b: FloorEquip, tol: number): boolean {
-  const ax2 = a.x + a.w, ay2 = a.y + a.h
-  const bx2 = b.x + b.w, by2 = b.y + b.h
-  const gapX = Math.max(a.x - bx2, b.x - ax2, 0)
-  const gapY = Math.max(a.y - by2, b.y - ay2, 0)
+  const ra = rotatedBox(a), rb = rotatedBox(b)
+  const ax2 = ra.x + ra.w, ay2 = ra.y + ra.h
+  const bx2 = rb.x + rb.w, by2 = rb.y + rb.h
+  const gapX = Math.max(ra.x - bx2, rb.x - ax2, 0)
+  const gapY = Math.max(ra.y - by2, rb.y - ay2, 0)
   return gapX <= tol && gapY <= tol
 }
 
@@ -177,6 +202,36 @@ const TRAY_HEIGHT_MM: Record<'overhead' | 'underfloor', number> = {
   overhead: 3200,    // Scene3D.tsx의 y=3.2
 }
 
+export interface TrayRoute {
+  pathType: 'overhead' | 'underfloor'
+  trayIds: string[]
+  points: { x: number; y: number }[]  // 타일 단위 트레이 중심점, 진입 → 진출 순서
+  entryDistTiles: number
+  exitDistTiles: number
+}
+
+// A→B를 실제로 이어주는 트레이 경로(overhead 우선, 안 되면 underfloor)를 찾는다. 길이 계산과
+// 3D 렌더러(Scene3D)가 이 결과를 그대로 공유해야 "계산은 라우팅됐다는데 그림은 트레이를
+// 안 따라가고 랙-랙 직선"처럼 서로 어긋나지 않는다.
+export function findTrayRoute(equips: FloorEquip[], tileA: { x: number; y: number }, tileB: { x: number; y: number }): TrayRoute | null {
+  const trays = equips.filter(e => e.kind === 'CABLE_TRAY')
+  const adj = buildTrayGraph(equips)
+  for (const pathType of ['overhead', 'underfloor'] as const) {
+    const entry = nearestTray(trays, tileA, pathType)
+    const exit = nearestTray(trays, tileB, pathType)
+    if (!entry || !exit) continue
+    if (entry.distTiles > MAX_TRAY_DROP_TILES || exit.distTiles > MAX_TRAY_DROP_TILES) continue
+    const trayIds = bfsPath(adj, entry.tray.id, exit.tray.id)
+    if (!trayIds) continue
+    const points = trayIds.map(id => {
+      const t = trays.find(x => x.id === id)!
+      return { x: t.x + t.w / 2, y: t.y + t.h / 2 }
+    })
+    return { pathType, trayIds, points, entryDistTiles: entry.distTiles, exitDistTiles: exit.distTiles }
+  }
+  return null
+}
+
 // ── 길이 계산 파이프라인 ────────────────────────────────────
 export interface LengthResult {
   computedMm: number
@@ -193,24 +248,16 @@ export function calcCableLength(project: FloorProject, deviceA: Device, deviceB:
     return finalize(MIN_CABLE_MM, false)
   }
 
-  const trays = project.equips.filter(e => e.kind === 'CABLE_TRAY')
-  const adj = buildTrayGraph(project.equips)
   // 트레이 좌표는 타일 단위이므로 posA/posB(mm)도 타일 단위로 변환해 비교한다.
   const tileA = { x: posA.x / TILE_MM, y: posA.y / TILE_MM }
   const tileB = { x: posB.x / TILE_MM, y: posB.y / TILE_MM }
-
-  for (const pathType of ['overhead', 'underfloor'] as const) {
-    const entry = nearestTray(trays, tileA, pathType)
-    const exit = nearestTray(trays, tileB, pathType)
-    if (!entry || !exit) continue
-    if (entry.distTiles > MAX_TRAY_DROP_TILES || exit.distTiles > MAX_TRAY_DROP_TILES) continue
-    const path = bfsPath(adj, entry.tray.id, exit.tray.id)
-    if (!path) continue
-
-    const trayH = TRAY_HEIGHT_MM[pathType]
-    const dropA = Math.hypot(entry.distTiles * TILE_MM, trayH - posA.z)
-    const dropB = Math.hypot(exit.distTiles * TILE_MM, trayH - posB.z)
-    const spine = trayPathLengthMm(trays, path)
+  const route = findTrayRoute(project.equips, tileA, tileB)
+  if (route) {
+    const trayH = TRAY_HEIGHT_MM[route.pathType]
+    const dropA = Math.hypot(route.entryDistTiles * TILE_MM, trayH - posA.z)
+    const dropB = Math.hypot(route.exitDistTiles * TILE_MM, trayH - posB.z)
+    const trays = project.equips.filter(e => e.kind === 'CABLE_TRAY')
+    const spine = trayPathLengthMm(trays, route.trayIds)
     return finalize(dropA + spine + dropB, true)
   }
 

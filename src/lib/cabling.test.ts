@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest'
 import {
   generatePorts, reconcilePortList, suggestCableType, roundToStockLength,
-  calcCableLength, buildTrayGraph, MIN_CABLE_MM,
+  calcCableLength, buildTrayGraph, findTrayRoute, MIN_CABLE_MM,
 } from './cabling'
 import type { FloorProject, Rack, Device, FloorEquip } from '@/types'
 
@@ -125,6 +125,25 @@ describe('calcCableLength — tray-routed path', () => {
     const graph = buildTrayGraph([overheadTray, underfloorTray])
     expect(graph.get('t1')).toEqual([])
     expect(graph.get('t2')).toEqual([])
+  })
+
+  it('connects a 90°-rotated tray segment to its neighbor (corner turn)', () => {
+    // t1: 미회전, 데이터상 x:[0,1] y:[0,4]. t2: 90° 회전 — 화면상으론 t1 오른쪽에 맞닿지만
+    // 원본 w/h(1×4)로만 판정하면 t1과 3타일 가까이 떨어진 것처럼 잘못 계산된다.
+    const t1: FloorEquip = { id: 't1', kind: 'CABLE_TRAY', name: 't1', x: 0, y: 0, w: 1, h: 4, rotation: 0, cablePath: 'underfloor' }
+    const t2: FloorEquip = { id: 't2', kind: 'CABLE_TRAY', name: 't2', x: 2.5, y: 0, w: 1, h: 4, rotation: 90, cablePath: 'underfloor' }
+    const graph = buildTrayGraph([t1, t2])
+    expect(graph.get('t1')).toEqual(['t2'])
+    expect(graph.get('t2')).toEqual(['t1'])
+  })
+
+  it('returns the tray-by-tray waypoints for a two-segment corner turn, not a single straight shot', () => {
+    // t1: 세로 트레이(0,0)~(1,4). t2: 가로 트레이(1,3)~(6,4) — t1 아래쪽 옆에 맞닿아 코너를 돈다.
+    const t1: FloorEquip = { id: 't1', kind: 'CABLE_TRAY', name: 't1', x: 0, y: 0, w: 1, h: 4, rotation: 0, cablePath: 'underfloor' }
+    const t2: FloorEquip = { id: 't2', kind: 'CABLE_TRAY', name: 't2', x: 1, y: 3, w: 5, h: 1, rotation: 0, cablePath: 'underfloor' }
+    const route = findTrayRoute([t1, t2], { x: 0.5, y: 2 }, { x: 6, y: 3.5 })
+    expect(route?.trayIds).toEqual(['t1', 't2'])
+    expect(route?.points).toEqual([{ x: 0.5, y: 2 }, { x: 3.5, y: 3.5 }])
   })
 
   it('falls back to straight-line when trays exist but are too far from the racks', () => {

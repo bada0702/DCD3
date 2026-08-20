@@ -37,6 +37,7 @@ export function AssetEditModal({ initial, presetSpec, onClose }: {
     power: presetSpec?.power,
     ports: presetSpec?.ports,
     frontImageUrl: presetSpec?.frontImageUrl,
+    backImageUrl: presetSpec?.backImageUrl,
     purchaseDate: new Date().toISOString().slice(0,10),
     warranty: '3년', status: '운영', department: DEPTS[0], owner: '', notes: '',
     deviceId: null,
@@ -57,6 +58,7 @@ export function AssetEditModal({ initial, presetSpec, onClose }: {
       power: spec.power,
       ports: spec.ports,
       frontImageUrl: spec.frontImageUrl ?? f.frontImageUrl ?? '',
+      backImageUrl: spec.backImageUrl ?? f.backImageUrl ?? '',
     }))
   }
 

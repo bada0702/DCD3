@@ -81,6 +81,7 @@ export function RackModal() {
       width: 482, depth, weight, power,
       ports: asset.ports ?? 0,
       frontImageUrl: asset.frontImageUrl,
+      backImageUrl: asset.backImageUrl,
     })
     const did = useProjectStore.getState().project!.devices.at(-1)!.id
     updateAsset(asset.id, { deviceId: did })

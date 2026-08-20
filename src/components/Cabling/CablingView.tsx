@@ -1,7 +1,7 @@
 import { useState, useMemo } from 'react'
 import { useProjectStore } from '@/store/projectStore'
 import { exportConnectionsToCSV } from '@/db/db'
-import { suggestCableType, portFamily, assetDisplayName } from '@/lib/cabling'
+import { suggestCableType, portFamily, assetDisplayName, CABLE_TYPES, CABLE_TYPE_COLOR } from '@/lib/cabling'
 import { CAT_COLOR } from '@/lib/utils'
 import type { Asset, CableType, Port } from '@/types'
 
@@ -15,8 +15,6 @@ function freePorts(asset: Asset | undefined): Port[] {
 function editablePorts(asset: Asset | undefined, currentIndex: number): Port[] {
   return (asset?.portList ?? []).filter(p => !p.used || p.index === currentIndex).sort((a, b) => a.index - b.index)
 }
-
-const CABLE_TYPES: CableType[] = ['UTP-Cat6', 'UTP-Cat6a', 'Fiber-OM3', 'Fiber-OM4', 'DAC', 'AOC', 'Power-Cord']
 
 // FC(SAN)와 LAN 포트를 색으로 구분 — 케이블링 화면에서 한눈에 갈리게
 const FAMILY_COLOR: Record<'LAN' | 'FC' | 'Power', string> = { LAN: '#93c5fd', FC: '#c4b5fd', Power: '#fcd34d' }
@@ -302,10 +300,13 @@ export function CablingView() {
                     </td>
                     <td style={{ padding: '6px 4px' }}>{portTypeBadge(portTypeB)}</td>
                     <td style={{ padding: '6px 4px' }}>
-                      <select value={c.cableType} onChange={e => updateConnection(c.id, { cableType: e.target.value as CableType })}
-                        style={{ ...inp, padding: '2px 4px', fontSize: 12 }}>
-                        {CABLE_TYPES.map(t => <option key={t} value={t}>{t}</option>)}
-                      </select>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
+                        <span title={c.cableType} style={{ width: 9, height: 9, borderRadius: '50%', background: CABLE_TYPE_COLOR[c.cableType], flexShrink: 0 }} />
+                        <select value={c.cableType} onChange={e => updateConnection(c.id, { cableType: e.target.value as CableType })}
+                          style={{ ...inp, padding: '2px 4px', fontSize: 12 }}>
+                          {CABLE_TYPES.map(t => <option key={t} value={t}>{t}</option>)}
+                        </select>
+                      </div>
                     </td>
                     <td style={{ padding: '6px 4px' }}>{(c.stockMm / 1000).toFixed(1)}m</td>
                     <td style={{ padding: '6px 4px' }}>{(c.wasteMm / 1000).toFixed(1)}m</td>

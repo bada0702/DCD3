@@ -37,6 +37,8 @@ export interface Device {
   weight: number; power: number; ports: number
   /** Front panel image URL (fetched from vendor/community sources) */
   frontImageUrl?: string
+  /** Rear panel image URL */
+  backImageUrl?: string
 }
 
 // ── Device library spec ───────────────────────────────────────
@@ -51,6 +53,7 @@ export interface DeviceSpec {
   ports: number             // 전체 포트 수(합계) — portGroups가 있으면 그 합과 항상 일치
   portGroups?: PortGroup[]  // 타입별 포트 구성. 없으면 ports개 전부 RJ45로 취급(구버전 호환)
   frontImageUrl?: string
+  backImageUrl?: string
 }
 
 // ── Asset (IT asset register) ─────────────────────────────────
@@ -81,6 +84,7 @@ export interface Asset {
   ports?: number
   portList?: Port[]  // ports(개수)로부터 생성되는 개별 포트 배열 — 케이블 연결의 실제 대상
   frontImageUrl?: string
+  backImageUrl?: string
 }
 
 // ── Cabling ─────────────────────────────────────────────────
@@ -104,7 +108,7 @@ export interface PortGroup {
   count: number
 }
 
-export type CableType = 'UTP-Cat6' | 'UTP-Cat6a' | 'Fiber-OM3' | 'Fiber-OM4' | 'DAC' | 'AOC' | 'Power-Cord'
+export type CableType = 'UTP-Cat5' | 'UTP-Cat6' | 'UTP-Cat6a' | 'Fiber-OM2' | 'Fiber-OM3' | 'Fiber-OM4' | 'DAC' | 'AOC' | 'Power-Cord'
 
 export interface Connection {
   id: string

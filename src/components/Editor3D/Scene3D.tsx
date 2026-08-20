@@ -4,38 +4,61 @@ import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js'
 import { useProjectStore } from '@/store/projectStore'
 import { db } from '@/db/db'
 import { useLiveQuery } from 'dexie-react-hooks'
-import { portFamily, TILE_MM } from '@/lib/cabling'
-import type { Rack, Device, Door, Wall, FloorProject, Connection, FloorEquip } from '@/types'
+import { portFamily, TILE_MM, findTrayRoute, CABLE_TYPE_COLOR } from '@/lib/cabling'
+import type { Rack, Device, Door, Wall, FloorProject, Connection, FloorEquip, DeviceSpec } from '@/types'
 
 const CAT_HEX: Record<string, number> = {
-  Server: 0x2e5980, Network: 0x1a5c4a, Storage: 0x5a4a6e,
+  Server: 0xa8a8ac, Network: 0xc4c4c8, Storage: 0x8c8c90,
   Backup: 0x6e4a2a, Power: 0x1a2030, PDU: 0x7a4a00,
 }
 
-// 케이블타입(UTP/Fiber/DAC...)이 아니라 포트 패밀리 기준 — Fiber-OM3/OM4는 LAN광과 FC에서
-// 둘 다 쓰이므로 케이블타입만으로는 실제 배선(랜=파랑, FC=주황) 구분을 케이블타입만으로 할 수 없다.
-const FAMILY_COLOR_3D: Record<'LAN' | 'FC' | 'Power', number> = {
-  LAN: 0x2563eb,    // 파랑 — 랜(UTP/광랜) 케이블
-  FC: 0xf97316,     // 주황 — FC(SAN) 케이블
-  Power: 0x374151,
-}
+// 케이블타입(UTP-Cat5/6, Fiber-OM2/3/4...)별 실색 — 케이블 시트 배지(CablingView)와 같은
+// CABLE_TYPE_COLOR(#rrggbb 문자열)를 THREE hex 숫자로 변환해 공유한다.
+const CABLE_TYPE_COLOR_3D: Record<string, number> = Object.fromEntries(
+  Object.entries(CABLE_TYPE_COLOR).map(([type, hex]) => [type, parseInt(hex.slice(1), 16)])
+)
 const UNROUTED_COLOR = 0xdc2626
 
 // 실제 패치코드 굵기 근사치(반지름, world unit). 1 unit = TILE_MM(600mm).
 // UTP Cat6 패치코드 지름 ≈ 6mm, 광케이블 ≈ 3mm, 전원 케이블 ≈ 8mm 기준으로 절반값(반지름)을 축척.
+// THIN_FACTOR: 실측 굵기 그대로면 3D 뷰에서 시각적으로 두꺼워 보여서 표시용으로 한 번 더 줄임.
+const THIN_FACTOR = 0.5
 const FAMILY_RADIUS_3D: Record<'LAN' | 'FC' | 'Power', number> = {
-  LAN: 6 / 2 / TILE_MM,
-  FC: 3 / 2 / TILE_MM,
-  Power: 8 / 2 / TILE_MM,
+  LAN: (6 / 2 / TILE_MM) * THIN_FACTOR,
+  FC: (3 / 2 / TILE_MM) * THIN_FACTOR,
+  Power: (8 / 2 / TILE_MM) * THIN_FACTOR,
 }
 
-// 장비의 3D 월드 좌표(랙 중심 + U높이) — 회전/전면오프셋은 무시한 근사치(케이블은 스키매틱 표시용).
-function deviceWorldPos(project: FloorProject, device: Device): THREE.Vector3 | null {
+// 포트는 실제 배선처럼 장비 전면/후면 왼쪽부터 1,2,3... 순서로 나란히 꽂혀 있다고 근사한다
+// (박스 폭 tW*0.82를 포트 개수만큼 균등 분할). "왼쪽"은 그 포트가 실제로 보이는 면 기준 —
+// 전면 포트(Network)는 정면에서 본 왼쪽, 후면 포트(그 외 대부분)는 카메라 반대편(랙 뒤에서
+// 보는 시점)이라 좌우가 뒤집혀서 부호를 반전한다. local +X = 정면에서 본 오른쪽 기준.
+function portLocalX(rack: Rack, portIndex: number, portCount: number, mirrored: boolean): number {
+  const count = Math.max(portCount, 1)
+  if (count <= 1) return 0
+  const faceWidth = (rack.tileW || 1) * 0.82
+  const slot = faceWidth / count
+  const raw = -faceWidth / 2 + slot * (portIndex + 0.5)
+  return mirrored ? -raw : raw
+}
+
+// 장비의 3D 월드 좌표(랙 중심이 아니라 실제 포트 위치 — 케이블이 장비 박스를 뚫고 지나가지
+// 않도록 exitPath와 같은 카테고리 분기를 써서 후면/전면 중 실제 나가는 쪽으로 잡는다.
+// 깊이는 실제 박스를 그리는 코드(아래 ir.forEach)와 똑같이 라이브러리 spec을 우선한다 —
+// spec 깊이가 device.depth보다 깊은데 여기서만 device.depth로 계산하면, 실제로는 그 안에
+// 들어가 있는데 밖으로 잡혀서 케이블이 박스를 뚫고 나오는 것처럼 보인다.
+function deviceWorldPos(project: FloorProject, device: Device, portIndex: number, portCount: number, specs: (DeviceSpec & { id: string })[]): THREE.Vector3 | null {
   const rack = project.racks.find(r => r.id === device.rackId)
   if (!rack) return null
-  const cx = rack.x + (rack.tileW || 1) / 2, cz = rack.y + (rack.tileD || 2) / 2
   const y = (device.uStart + (device.uHeight - 1) / 2) * 0.05
-  return new THREE.Vector3(cx, y, cz)
+  const tD = rack.tileD || 2
+  const hd = tD * 0.9 / 2
+  const spec = specs.find(s => s.model === device.model && s.manufacturer === device.manufacturer)
+  const depthMm = spec?.depth || device.depth || 600
+  const bD = Math.min(depthMm / 600, tD * 0.9 - 0.08)
+  const exitZ = device.category === 'Network' ? hd : hd - bD
+  const portX = portLocalX(rack, portIndex, portCount, device.category !== 'Network')
+  return rackLocalToWorld(rack, y, portX, exitZ)
 }
 
 // 라우팅된 케이블이 지나갈 것으로 보이는 트레이 높이 — 중간점에 가장 가까운 트레이의
@@ -52,13 +75,25 @@ function nearestTrayHeight(project: FloorProject, posA: THREE.Vector3, posB: THR
   return best?.cablePath === 'underfloor' ? -0.727 : 3.2
 }
 
-// 실측 배선 규칙: 랙 뒤로 1m(케이블 여유 구간) 나온 뒤 오른쪽 모서리로 30cm 이동해서 그
-// 지점에서 트레이 높이까지 오르내린다. 전면 포트 장비(네트워크류)는 앞으로 15cm만 나와
-// 측면을 돌아 후면 모서리로 합류한다. tileW/tileD가 TILE_MM(=600mm)=1 world unit이므로
-// mm를 그대로 나눠 world 단위로 바꾼다.
+// 실측 배선 규칙: 랙 뒤로 1m(케이블 여유 구간) 나온 지점이 꺾이는 지점. tileW/tileD가
+// TILE_MM(=600mm)=1 world unit이므로 mm를 그대로 나눠 world 단위로 바꾼다.
 const BACK_UNITS = 1000 / TILE_MM
-const FRONT_UNITS = 150 / TILE_MM
-const SIDE_UNITS = 300 / TILE_MM
+// 네트워크 장비 포트에서 위로 꺾이기 전에 앞으로 살짝 빠지는 거리(실제 패치코드가 포트에서
+// 바로 위로 꺾이지 않고 살짝 여유를 두고 나온 뒤 위로 꺾이는 모양을 흉내낸다).
+const FRONT_BUMP = 100 / TILE_MM
+// U당 world 높이 — 장비 박스 배치(localY 등)에서 쓰는 값과 동일(1U = 0.05 unit).
+const U_HEIGHT_3D = 0.05
+
+// 여러 케이블이 같은 경유점(트레이 구간, 한 장비의 여러 포트가 모이는 모서리)을 지날 때
+// 좌표가 완전히 같아져 한 줄처럼 겹쳐 보이는 문제 — N개를 중심 기준 대칭으로 살짝 벌린다.
+// 포트/케이블 수가 많아도 전체 퍼짐이 CABLE_LANE_MAX_SPREAD를 넘지 않도록 간격을 줄인다.
+const CABLE_LANE_GAP = 20 / TILE_MM
+const CABLE_LANE_MAX_SPREAD = 200 / TILE_MM
+function laneOffset(index: number, count: number): number {
+  if (count <= 1) return 0
+  const gap = Math.min(CABLE_LANE_GAP, CABLE_LANE_MAX_SPREAD / (count - 1))
+  return (index - (count - 1) / 2) * gap
+}
 
 // 랙 중심 기준 로컬(x=옆, z=뒤) 오프셋을 랙 회전을 반영해 월드 좌표로 변환.
 function rackLocalToWorld(rack: Rack, y: number, localX: number, localZ: number): THREE.Vector3 {
@@ -71,53 +106,100 @@ function rackLocalToWorld(rack: Rack, y: number, localX: number, localZ: number)
 }
 
 // 장비 → 랙 뒤 케이블관리 모서리까지의 경유점. 실제 배선 관행을 반영해 카테고리별로 갈린다:
-// - 서버/스토리지 등: 후면 포트 → 그대로 뒤로 빠져 모서리로.
-// - 네트워크(스위치/라우터): 전면 포트 → 옆면을 타고 돌아 후면 모서리로(전면 포트가 흔함).
-// 두 경우 모두 마지막 점(모서리)은 같은 위치라 이후 트레이 하강 구간과 자연스럽게 이어진다.
-function exitPath(rack: Rack, y: number, category: Device['category']): THREE.Vector3[] {
+// - 서버/스토리지 등: 후면 포트 → 그대로 뒤로 빠진 지점이 꺾이는 지점. 옆으로 미리 옮기지
+//   않는다 — 이 지점에서 바로 수직으로 오르내려야 한다(수직 하강은 buildCableMesh에서 처리).
+//   빠지는 거리는 "장비 뒷면에서 1000mm"가 아니라 "랙 전면(hd)에서 1000mm" — 즉 장비 깊이가
+//   깊을수록 뒷면에서 나오는 여유 구간은 짧아지고(예: 깊이 500→뒷면에서 500mm 추가 인출),
+//   얕을수록 길어진다(깊이 300→뒷면에서 700mm 추가 인출). 실제 배선 여유(패치코드가 랙 뒤
+//   케이블관리 지점까지 도달하는 절대 위치)는 장비 크기와 무관하게 항상 랙 전면 기준 동일해야
+//   하기 때문.
+// - 네트워크(스위치/라우터): 전면 포트라 뒤로 바로 못 뺀다. 예전엔 옆으로 돌아나가게 했는데
+//   스위치는 보통 랙 폭 거의 대부분을 차지해서(포트 X range와 옆으로 피할 여유(hw-margin)가
+//   거의 안 겹치는 정도로 붙어있음) 옆으로 도는 구간 자체가 장비 박스를 스치거나 관통했다.
+//   실제 배선 관행대로 포트에서 앞으로 살짝(FRONT_BUMP) 빠진 뒤 그 지점에서 장비 바로 위
+//   1U(수평 케이블 관리 공간)까지 올라가고, 그 높이에서 뒤로 넘어가게 한다 — U10 장비(1U)면
+//   U11까지, U1~U3(3U) 장비면 U4까지. 앞으로 먼저 안 빠지고 장비 앞면(hd)에서 바로 위로
+//   꺾으면 포트→위 구간은 맞아도, 다음 "위→뒤" 구간이 장비 앞면 바로 위를 스치듯 지나가며
+//   시각적으로 사선처럼 보인다 — 앞으로 한 단계 빼서 완전히 장비 앞 공간에서 꺾이게 한다.
+function exitPath(rack: Rack, device: Device, category: Device['category'], portIndex: number, portCount: number): THREE.Vector3[] {
+  const portX = portLocalX(rack, portIndex, portCount, category !== 'Network')
+  const hd = (rack.tileD || 2) * 0.9 / 2
+  const backZ = hd - BACK_UNITS
+  const y = (device.uStart + (device.uHeight - 1) / 2) * U_HEIGHT_3D
   if (category === 'Network') {
-    const front = rackLocalToWorld(rack, y, 0, FRONT_UNITS)
-    const frontCorner = rackLocalToWorld(rack, y, SIDE_UNITS, FRONT_UNITS)
-    const backCorner = rackLocalToWorld(rack, y, SIDE_UNITS, -BACK_UNITS)
-    return [front, frontCorner, backCorner]
+    const frontZ = hd + FRONT_BUMP
+    const riseY = (device.uStart + device.uHeight) * U_HEIGHT_3D
+    const front = rackLocalToWorld(rack, y, portX, frontZ)
+    const up = rackLocalToWorld(rack, riseY, portX, frontZ)
+    const back = rackLocalToWorld(rack, riseY, portX, backZ)
+    return [front, up, back]
   }
-  const back = rackLocalToWorld(rack, y, 0, -BACK_UNITS)
-  const backCorner = rackLocalToWorld(rack, y, SIDE_UNITS, -BACK_UNITS)
-  return [back, backCorner]
+  const back = rackLocalToWorld(rack, y, portX, backZ)
+  return [back]
 }
 
-function buildCableMesh(project: FloorProject, conn: Connection): THREE.Mesh | null {
+function buildCableMesh(project: FloorProject, conn: Connection, specs: (DeviceSpec & { id: string })[], laneIndex = 0, laneCount = 1): THREE.Mesh | null {
   const assetA = project.assets.find(a => a.id === conn.assetA)
   const assetB = project.assets.find(a => a.id === conn.assetB)
   const devA = project.devices.find(d => d.id === assetA?.deviceId)
   const devB = project.devices.find(d => d.id === assetB?.deviceId)
   if (!devA || !devB) return null
-  const posA = deviceWorldPos(project, devA)
-  const posB = deviceWorldPos(project, devB)
+  // 포트 개수 — 이 값으로 장비 전/후면 폭을 균등 분할해 왼쪽부터 순서대로 포트 위치를 잡는다.
+  const portCountA = assetA?.portList?.length || assetA?.ports || devA.ports || 1
+  const portCountB = assetB?.portList?.length || assetB?.ports || devB.ports || 1
+  const posA = deviceWorldPos(project, devA, conn.portA, portCountA, specs)
+  const posB = deviceWorldPos(project, devB, conn.portB, portCountB, specs)
   if (!posA || !posB) return null
 
   const portType = assetA?.portList?.[conn.portA]?.type
   const family = portType ? portFamily(portType) : 'LAN'
-  const color = conn.routed ? FAMILY_COLOR_3D[family] : UNROUTED_COLOR
+  const color = conn.routed ? (CABLE_TYPE_COLOR_3D[conn.cableType] ?? CABLE_TYPE_COLOR_3D['UTP-Cat6']) : UNROUTED_COLOR
 
   let points: THREE.Vector3[]
   if (devA.rackId === devB.rackId) {
-    // 같은 랙 안의 장비끼리는 랙 밖으로 나가지 않고 랙 내부에서 바로 잇는다.
-    points = [posA, posB]
+    // 같은 랙 안의 장비끼리도 posA→posB 직선으로 바로 이으면 두 장비의 U높이/깊이가 다를 때
+    // 대각선이 되어 그 사이 실장된 다른 장비 박스를 뚫고 지나간다. exitPath로 일단 랙 뒤
+    // 케이블관리 공간까지 빼낸 뒤(둘 다 같은 Z), 그 공간 안에서만 수직→수평으로 두 번
+    // 직각으로 꺾어 반대쪽 인출점으로 이어서 장비 박스 바깥에서만 방향이 바뀌게 한다.
+    const rack = project.racks.find(r => r.id === devA.rackId)
+    if (!rack) return null
+    const railA = exitPath(rack, devA, devA.category, conn.portA, portCountA)
+    const railB = exitPath(rack, devB, devB.category, conn.portB, portCountB)
+    const cornerA = railA[railA.length - 1]
+    const cornerB = railB[railB.length - 1]
+    const mid = new THREE.Vector3(cornerA.x, cornerB.y, cornerA.z)
+    points = [posA, ...railA, mid, ...[...railB].reverse(), posB]
   } else {
     const rackA = project.racks.find(r => r.id === devA.rackId)
     const rackB = project.racks.find(r => r.id === devB.rackId)
     if (!rackA || !rackB) return null
     // 장비 → 카테고리별 경유점(후면 직행 또는 전면→측면→후면) → 트레이 높이로 오르내림 → 반대쪽도 대칭.
-    const railA = exitPath(rackA, posA.y, devA.category)
-    const railB = exitPath(rackB, posB.y, devB.category)
+    // 포트별로 시작 X가 달라 같은 랙에서 나가는 케이블도 자기 포트 위치에서 출발해 모서리로
+    // 모인다 — 실제 배선처럼 포트마다 갈라져 보이면서도 각 구간은 축 하나만 바뀌어 직각을 유지.
+    const railA = exitPath(rackA, devA, devA.category, conn.portA, portCountA)
+    const railB = exitPath(rackB, devB, devB.category, conn.portB, portCountB)
     const cornerA = railA[railA.length - 1]
     const cornerB = railB[railB.length - 1]
     points = conn.routed
       ? (() => {
-          const trayY = nearestTrayHeight(project, posA, posB)
-          return [posA, ...railA, new THREE.Vector3(cornerA.x, trayY, cornerA.z),
-                   new THREE.Vector3(cornerB.x, trayY, cornerB.z), ...[...railB].reverse(), posB]
+          // calcCableLength(routed 여부를 결정한 바로 그 계산)와 같은 입력(랙 좌표)으로 같은
+          // 함수를 다시 불러 실제 트레이 경로를 얻는다 — 계산은 라우팅됐다는데 그림은 랙-랙을
+          // 직선(대각선)으로 잇는 어긋남을 없애고, 트레이가 꺾이는 지점마다 같이 꺾이게 한다.
+          const route = findTrayRoute(project.equips, { x: rackA.x, y: rackA.y }, { x: rackB.x, y: rackB.y })
+          // 같은 랙 쌍(rackA↔rackB)을 지나는 트레이 구간(dropA/spineMid/dropB)은 route가
+          // 랙 좌표에서만 계산돼 그 랙 쌍의 모든 케이블이 완전히 같은 좌표를 지나 한 줄로
+          // 겹쳐 보였다 — laneOffset으로 케이블마다 트레이 높이를 살짝 벌린다(가로 스팬은
+          // 그대로 두고 층만 나눠 쌓는 방식이라 트레이 경로의 직각 꺾임은 그대로 유지된다).
+          const trayY = (route ? (route.pathType === 'underfloor' ? -0.727 : 3.2) : nearestTrayHeight(project, posA, posB)) + laneOffset(laneIndex, laneCount)
+          // cornerA/B는 아직 장비 높이(y) 그대로다 — 같은 x/z로 트레이 높이까지 수직으로만
+          // 오르내리는 지점을 하나 끼워 넣어야 "90도로 꺾여 바닥으로" 요구대로 된다. 이 지점
+          // 없이 곧장 트레이 중심점으로 이으면 높이와 좌우가 동시에 바뀌어 대각선이 생긴다.
+          const dropA = new THREE.Vector3(cornerA.x, trayY, cornerA.z)
+          const dropB = new THREE.Vector3(cornerB.x, trayY, cornerB.z)
+          const spineMid = route && route.points.length
+            ? route.points.map(p => new THREE.Vector3(p.x, trayY, p.y))
+            : [] // 방어적 폴백(이론상 routed=true면 항상 찾아져야 함) — dropA→dropB 직선.
+          return [posA, ...railA, dropA, ...spineMid, dropB, ...[...railB].reverse(), posB]
         })()
       : [posA, ...railA, ...[...railB].reverse(), posB]
   }
@@ -130,8 +212,60 @@ function buildCableMesh(project: FloorProject, conn: Connection): THREE.Mesh | n
   return mesh
 }
 
+// 랙 쌍(rackA↔rackB)별로 그 사이를 지나는 커넥션들을 묶어 lane 인덱스를 매긴다 — 같은
+// 랙 쌍의 트레이 구간이 완전히 겹치는 문제를 buildCableMesh의 laneOffset으로 풀기 위한
+// 전처리(순서는 커넥션 id로 고정해 리렌더마다 흔들리지 않게 한다).
+function computeCableLanes(project: FloorProject): Map<string, { laneIndex: number; laneCount: number }> {
+  const groups = new Map<string, string[]>()
+  for (const conn of project.connections) {
+    const assetA = project.assets.find(a => a.id === conn.assetA)
+    const assetB = project.assets.find(a => a.id === conn.assetB)
+    const devA = project.devices.find(d => d.id === assetA?.deviceId)
+    const devB = project.devices.find(d => d.id === assetB?.deviceId)
+    if (!devA || !devB || devA.rackId === devB.rackId) continue
+    const key = [devA.rackId, devB.rackId].sort().join('|')
+    const arr = groups.get(key) ?? []
+    arr.push(conn.id)
+    groups.set(key, arr)
+  }
+  const lanes = new Map<string, { laneIndex: number; laneCount: number }>()
+  for (const ids of groups.values()) {
+    ids.sort()
+    ids.forEach((id, i) => lanes.set(id, { laneIndex: i, laneCount: ids.length }))
+  }
+  return lanes
+}
+
 const textureCache = new Map<string, THREE.Texture>()
 const loader = new THREE.TextureLoader()
+
+// 랙 도어(닫힘) 알파맵 — 망사(퍼포레이션) 패턴. 흰 배경(불투명) 위에 검은 원(구멍, 알파 0)을
+// 격자로 찍어 alphaMap으로 쓰면 원 부분만 뒤가 비쳐 보인다. 랙 크기와 무관하게 재사용하는
+// 단일 텍스처라 repeat은 고정값(적당한 구멍 밀도)으로 한 번만 설정한다.
+let meshDoorAlphaTex: THREE.Texture | null = null
+function getMeshDoorAlphaTexture(): THREE.Texture {
+  if (meshDoorAlphaTex) return meshDoorAlphaTex
+  const size = 128
+  const canvas = document.createElement('canvas')
+  canvas.width = canvas.height = size
+  const ctx = canvas.getContext('2d')!
+  ctx.fillStyle = '#ffffff'
+  ctx.fillRect(0, 0, size, size)
+  ctx.fillStyle = '#000000'
+  const step = 16, holeR = 5
+  for (let y = step / 2; y < size; y += step) {
+    for (let x = step / 2; x < size; x += step) {
+      ctx.beginPath()
+      ctx.arc(x, y, holeR, 0, Math.PI * 2)
+      ctx.fill()
+    }
+  }
+  const tex = new THREE.CanvasTexture(canvas)
+  tex.wrapS = tex.wrapT = THREE.RepeatWrapping
+  tex.repeat.set(6, 14)
+  meshDoorAlphaTex = tex
+  return tex
+}
 
 function getFrontTexture(url: string): THREE.Texture | null {
   if (!url) return null
@@ -139,7 +273,6 @@ function getFrontTexture(url: string): THREE.Texture | null {
   const cacheKey = url.length > 200 ? url.slice(0, 100) : url
   if (textureCache.has(cacheKey)) return textureCache.get(cacheKey)!
   const tex = loader.load(url, () => {})
-  tex.flipY = false
   textureCache.set(cacheKey, tex)
   return tex
 }
@@ -149,8 +282,8 @@ export interface Scene3DHandle {
   exportGltf: () => void
 }
 
-export const Scene3D = forwardRef<Scene3DHandle, { onRackDblClick?: (rackId: string) => void }>(
-function Scene3D({ onRackDblClick }, ref) {
+export const Scene3D = forwardRef<Scene3DHandle, { onRackDblClick?: (rackId: string) => void; doorsClosed?: boolean }>(
+function Scene3D({ onRackDblClick, doorsClosed }, ref) {
   const mountRef = useRef<HTMLDivElement>(null)
   const threeRef = useRef<{
     renderer: THREE.WebGLRenderer
@@ -164,6 +297,8 @@ function Scene3D({ onRackDblClick }, ref) {
     cableMeshMap: Map<string, THREE.Object3D>
     cableHitMeshes: THREE.Mesh[]
   } | null>(null)
+  // specs가 바뀔 때(비동기 로딩 완료·라이브러리 깊이 수정 등) 케이블 캐시를 무효화하기 위한 참조.
+  const prevCableSpecsRef = useRef<unknown>(null)
 
   const project = useProjectStore(s => s.project)
   const selection = useProjectStore(s => s.selection)
@@ -602,6 +737,25 @@ function Scene3D({ onRackDblClick }, ref) {
       addPanel(tW * 0.9, sideT, tD * 0.9, 0, -rH / 2 + sideT / 2, 0)
       // 뒷면은 패널을 달지 않음 — 랙 뒤에서 내부 장비/배선이 보이도록 뚫어둔다.
 
+      // 랙 도어(닫힘 상태) — 전면에 망사 타입 퍼포레이션 도어를 부착. 완전 차단이 아니라
+      // alphaMap 구멍 사이로 내부 장비가 비쳐 보이도록 transparent 재질을 쓴다.
+      if (doorsClosed) {
+        const doorGeo = new THREE.BoxGeometry(tW * 0.9, rH, sideT)
+        const doorMat = new THREE.MeshStandardMaterial({
+          color: panelColor,
+          alphaMap: getMeshDoorAlphaTexture(),
+          transparent: true,
+          side: THREE.DoubleSide,
+          metalness: 0.5,
+          roughness: 0.6,
+        })
+        const doorMesh = new THREE.Mesh(doorGeo, doorMat)
+        doorMesh.position.set(0, 0, hd + sideT / 2)
+        doorMesh.userData = { kind: 'rack', rackId: rack.id }
+        doorMesh.add(new THREE.LineSegments(new THREE.EdgesGeometry(doorGeo), new THREE.LineBasicMaterial({ color: edgeColor })))
+        frameGroup.add(doorMesh)
+      }
+
       // 투명 히트박스 — 전체 랙 볼륨을 덮어 클릭 정확도 보장
       const hitGeo = new THREE.BoxGeometry(tW * 0.85, rH, tD * 0.85)
       const hitMesh = new THREE.Mesh(hitGeo, new THREE.MeshBasicMaterial({ transparent: true, opacity: 0, depthWrite: false }))
@@ -651,16 +805,24 @@ function Scene3D({ onRackDblClick }, ref) {
         const bGeo = new THREE.BoxGeometry(tW * 0.82, bH, bD)
 
         const color = CAT_HEX[d.category] ?? 0x5980a6
-        const sideMat = new THREE.MeshStandardMaterial({ color })
-        const specImage = spec?.frontImageUrl
-        const frontImageUrl = d.frontImageUrl || specImage
+        // Server/Network/Storage는 은색 금속 박스로 표현 — 나머지 카테고리는 기존 무광 재질 유지
+        const isMetal = d.category === 'Server' || d.category === 'Network' || d.category === 'Storage'
+        const metalProps = isMetal ? { metalness: 0.85, roughness: 0.35 } : {}
+        const sideMat = new THREE.MeshStandardMaterial({ color, ...metalProps })
+        const frontImageUrl = d.frontImageUrl || spec?.frontImageUrl
         const frontTex = frontImageUrl ? getFrontTexture(frontImageUrl) : null
         const frontMat = frontTex
           ? new THREE.MeshStandardMaterial({ map: frontTex })
-          : new THREE.MeshStandardMaterial({ color, emissive: color, emissiveIntensity: 0.2 })
+          : new THREE.MeshStandardMaterial({ color, emissive: color, emissiveIntensity: isMetal ? 0.05 : 0.2, ...metalProps })
+
+        const backImageUrl = d.backImageUrl || spec?.backImageUrl
+        const backTex = backImageUrl ? getFrontTexture(backImageUrl) : null
+        const backMat = backTex
+          ? new THREE.MeshStandardMaterial({ map: backTex })
+          : sideMat
 
         // BoxGeometry face: +X, -X, +Y, -Y, +Z(앞면→카메라), -Z(뒷면)
-        const bMesh = new THREE.Mesh(bGeo, [sideMat, sideMat, sideMat, sideMat, frontMat, sideMat])
+        const bMesh = new THREE.Mesh(bGeo, [sideMat, sideMat, sideMat, sideMat, frontMat, backMat])
 
         // frameGroup 로컬: Y는 rH/2 기준으로 offset, Z는 앞면(+hd)에 붙임
         const localY = (d.uStart + (d.uHeight - 1) / 2) * 0.05 - rH / 2
@@ -669,7 +831,7 @@ function Scene3D({ onRackDblClick }, ref) {
         frameGroup.add(bMesh)
       })
     })
-  }, [project, selection, specs])
+  }, [project, selection, specs, doorsClosed])
 
   // ── Cable meshes: dg 재생성 루프 밖의 별도 그룹 + 연결id별 캐싱 ──────
   // selection이 바뀔 때마다(랙 클릭 등) 위 useEffect가 dg 전체를 다시 그리지만,
@@ -680,9 +842,16 @@ function Scene3D({ onRackDblClick }, ref) {
     if (!t || !project) return
     const { cableGroup, cableMeshMap } = t
 
+    // specs는 useLiveQuery로 비동기 로딩된다 — 처음엔 빈 배열로 케이블이 먼저 그려지고
+    // 나중에 실제 라이브러리 깊이가 도착하는 경우가 흔한데, id별 캐시가 있으면 그 이후로는
+    // 안 바뀌어서 장비를 뚫고 지나가는 잘못된 좌표가 영구히 남는다. specs 참조가 바뀌면
+    // (로딩 완료·깊이 수정 등) 살아있는 커넥션도 캐시를 버리고 전부 다시 그린다.
+    const specsChanged = prevCableSpecsRef.current !== specs
+    prevCableSpecsRef.current = specs
+
     const liveIds = new Set(project.connections.map(c => c.id))
     for (const [id, obj] of cableMeshMap) {
-      if (liveIds.has(id)) continue
+      if (!specsChanged && liveIds.has(id)) continue
       obj.traverse(o => {
         const m = o as THREE.Mesh
         if (m.geometry) m.geometry.dispose()
@@ -692,15 +861,17 @@ function Scene3D({ onRackDblClick }, ref) {
       cableGroup.remove(obj)
       cableMeshMap.delete(id)
     }
+    const lanes = computeCableLanes(project)
     for (const conn of project.connections) {
       if (cableMeshMap.has(conn.id)) continue
-      const mesh = buildCableMesh(project, conn)
+      const lane = lanes.get(conn.id)
+      const mesh = buildCableMesh(project, conn, specs, lane?.laneIndex ?? 0, lane?.laneCount ?? 1)
       if (!mesh) continue
       cableMeshMap.set(conn.id, mesh)
       cableGroup.add(mesh)
     }
     t.cableHitMeshes = Array.from(cableMeshMap.values()) as THREE.Mesh[]
-  }, [project?.connections, project?.racks, project?.devices, project?.assets])
+  }, [project?.connections, project?.racks, project?.devices, project?.assets, specs])
 
   // 선택된 케이블 하이라이트 — 지오메트리는 안 건드리고 재질만 갱신
   useEffect(() => {

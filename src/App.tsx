@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { useProjectStore } from '@/store/projectStore'
 import { useAssetStore } from '@/store/assetStore'
-import { db, seedDeviceLibrary, migrateLibraryPortGroups, exportToJson, importFromJson } from '@/db/db'
+import { db, removeSampleDeviceLibrary, migrateLibraryPortGroups, exportToJson, importFromJson } from '@/db/db'
 import { Scene3D } from '@/components/Editor3D/Scene3D'
 import { Editor2D } from '@/components/Editor2D/Editor2D'
 import { AssetBoard } from '@/components/AssetBoard/AssetBoard'
@@ -24,6 +24,7 @@ export default function App() {
   const [saveMenuOpen, setSaveMenuOpen] = useState(false)
   const [openModal, setOpenModal] = useState(false)
   const [renamingName, setRenamingName] = useState<string | null>(null)
+  const [doorsClosed, setDoorsClosed] = useState(false)
   const scene3DRef = useRef<{ capture: (t: 'png' | 'jpg') => void; exportGltf: () => void } | null>(null)
   const svg2DRef = useRef<SVGSVGElement | null>(null)
 
@@ -54,7 +55,7 @@ export default function App() {
   const fileHandleRef = useRef<FileSystemFileHandle | null>(null)
 
   useEffect(() => {
-    seedDeviceLibrary().then(() => migrateLibraryPortGroups())
+    removeSampleDeviceLibrary().then(() => migrateLibraryPortGroups())
     db.projects.orderBy('updatedAt').reverse().limit(1).toArray().then(async ps => {
       if (ps.length) await loadProject(ps[0].id)
       else await newProject()
@@ -224,6 +225,17 @@ export default function App() {
           </div>
         )}
 
+        {/* 3D 랙 도어 열기/닫기 토글 */}
+        {show3D && (
+          <button
+            className="menu-btn"
+            onClick={() => setDoorsClosed(v => !v)}
+            style={doorsClosed ? { background: '#2563eb', color: '#fff' } : undefined}
+          >
+            {doorsClosed ? '랙 도어 열기' : '랙 도어 닫기'}
+          </button>
+        )}
+
         {/* 3D Save menu */}
         {show3D && (
           <div style={{ position: 'relative' }}>
@@ -293,6 +305,7 @@ export default function App() {
             {show3D && project && (
               <Scene3D
                 ref={scene3DRef}
+                doorsClosed={doorsClosed}
                 onRackDblClick={id => useProjectStore.getState().openRackModal(id)}
               />
             )}

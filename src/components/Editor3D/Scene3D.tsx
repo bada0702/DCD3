@@ -829,6 +829,29 @@ function Scene3D({ onRackDblClick, doorsClosed }, ref) {
         bMesh.position.set(0, localY, hd - bD / 2)
         bMesh.userData = { kind: 'device', deviceId: d.id, rackId: rack.id }
         frameGroup.add(bMesh)
+
+        // 이전대상 배지 — 이 장비에 꽂힌 자산이 '이전대상'이면 박스 위에 라벨 스프라이트 표시
+        const deviceAsset = project.assets.find(a => a.deviceId === d.id)
+        if (deviceAsset?.status === '이전대상') {
+          const badgeCanvas = document.createElement('canvas')
+          badgeCanvas.width = 160; badgeCanvas.height = 40
+          const bctx = badgeCanvas.getContext('2d')!
+          bctx.fillStyle = 'rgba(245,158,11,0.95)'
+          bctx.roundRect(2, 2, 156, 36, 8)
+          bctx.fill()
+          bctx.fillStyle = '#1f2937'
+          bctx.font = 'bold 20px sans-serif'
+          bctx.textAlign = 'center'
+          bctx.textBaseline = 'middle'
+          bctx.fillText('이전예정', 80, 21)
+          const badgeTex = new THREE.CanvasTexture(badgeCanvas)
+          const badgeMat = new THREE.SpriteMaterial({ map: badgeTex, transparent: true, depthTest: false })
+          const badgeSprite = new THREE.Sprite(badgeMat)
+          badgeSprite.scale.set(0.5, 0.125, 1)
+          badgeSprite.position.set(0, localY + bH / 2 + 0.08, hd - bD / 2)
+          badgeSprite.renderOrder = 999
+          frameGroup.add(badgeSprite)
+        }
       })
     })
   }, [project, selection, specs, doorsClosed])

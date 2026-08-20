@@ -34,10 +34,12 @@ export interface Asset {
   relocationDate?: string
   /** 이전 우선순위 — 1=1차, 2=2차… 작을수록 먼저. 미지정 시 정렬 시 맨 뒤로 */
   relocationPriority?: number
+  /** 이전완료 처리 시각(YYYY-MM-DD) — 설정돼 있으면 완료 이력에 뜬다 */
+  relocationCompletedAt?: string
 }
 ```
 
-세 필드 모두 optional이라 기존 저장된 프로젝트 파일과 하위 호환된다. 스키마 마이그레이션
+네 필드 모두 optional이라 기존 저장된 프로젝트 파일과 하위 호환된다. 스키마 마이그레이션
 불필요(Dexie 테이블 구조 변경 없음 — `Asset`은 `FloorProject.assets` 안에 직렬화되는
 값이라 필드 추가만으로 충분).
 
@@ -94,13 +96,40 @@ export interface Asset {
   `updateAsset(asset.id, { relocationPriority | relocationTarget | relocationDate: value })`
   호출. `updateAsset`은 `isDirty`만 세우고 자동저장하지 않는 기존 패턴을 그대로 따른다
   (사용자가 Ctrl+S로 저장).
-- "이전완료" 버튼: `updateAsset(asset.id, { status: '운영' })`. `relocationTarget` /
-  `relocationDate` / `relocationPriority` 값은 지우지 않고 이력으로 남긴다(자동화 없음,
-  수동 처리 원칙에 따름).
+- "이전완료" 버튼: `updateAsset(asset.id, { status: '운영', relocationCompletedAt: <오늘 날짜 YYYY-MM-DD> })`.
+  `relocationTarget` / `relocationDate` / `relocationPriority` 값은 지우지 않고 이력으로
+  남긴다(자동화 없음, 수동 처리 원칙에 따름).
 
 **빈 상태**
 - 이전대상 자산이 없으면 "이전 대상으로 지정된 자산이 없습니다. 자산 보드에서 상태를
   '이전대상'으로 변경하세요." 같은 안내 문구만 표시.
+
+## 이전 이력 조회 (탭)
+
+`RelocationView` 상단에 탭 두 개: **"진행중"**(기본 선택) / **"완료 이력"**.
+
+- 진행중 탭: 위에서 정의한 테이블 그대로 (`status === '이전대상'` 필터, 우선순위/이전예정일
+  정렬 가능, 인라인 편집, 이전완료 버튼).
+- 완료 이력 탭: `relocationCompletedAt`이 설정된 자산을 모두 모아 보여준다(현재 상태와
+  무관 — 이전완료 이후 다시 다른 상태로 바뀌어도 이력에는 남는다). 컬럼: 번호 / 자산번호·
+  모델 / 목적지 / 이전예정일 / 완료일. 읽기 전용(편집 입력 없음, 되돌리기 버튼 없음 —
+  실수로 완료 처리했다면 자산 보드에서 상태를 직접 되돌리는 기존 흐름을 쓴다). 정렬은
+  완료일 내림차순(최근 완료가 위) 고정 — 헤더 클릭 정렬 UI는 진행중 탭에만 둔다.
+- 이력이 없으면 "완료된 이전 이력이 없습니다." 안내 문구만 표시.
+
+## 3D/2D 뷰 이전대상 배지
+
+도면만 보고도 이전 예정 장비를 알아볼 수 있도록 표시를 추가한다. 자산 판정 기준은 항상
+`asset.status === '이전대상'`(진행중인 것만 — 완료된 이력은 배지를 띄우지 않는다).
+
+- **3D 뷰(`Scene3D.tsx`)**: 장비 단위로 표시 가능하므로, 이전대상 자산이 꽂힌 장비 박스
+  위에 작은 캔버스 텍스처 스프라이트("이전예정" 배지, 주황색 배경)를 얹는다. 기존 랙 이름
+  라벨 스프라이트(`CanvasTexture` + `THREE.Sprite`)와 같은 패턴을 재사용하고, 랙의
+  `frameGroup` 자식으로 붙여 랙 회전을 그대로 따라가게 한다.
+- **2D 뷰(`Editor2D.tsx`)**: 개별 장비가 아니라 랙 사각형 단위로만 그려지므로, 랙 안에
+  이전대상 장비가 하나라도 있으면 랙 사각형 우측 상단에 작은 원 배지(주황색, "이전")를
+  얹는다. 기존 용량 초과 표시(`over`)와 같은 파생값 계산 패턴(`racksR` useMemo 안에서
+  `assets`를 참조해 `hasRelocation` 불리언 추가)을 따른다.
 
 ## 에러 처리
 

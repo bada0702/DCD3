@@ -10,6 +10,7 @@ const STATUS_STYLE: Record<AssetStatus, React.CSSProperties> = {
   '점검': { background:'#fef3c7', color:'#92400e' },
   '미사용': { background:'#f3f4f6', color:'#374151' },
   '폐기': { background:'#fee2e2', color:'#991b1b' },
+  '이전대상': { background:'#e9d5ff', color:'#6b21a8' },
 }
 
 const PAGE_SIZE = 20

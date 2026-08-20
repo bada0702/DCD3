@@ -57,7 +57,7 @@ export interface DeviceSpec {
 }
 
 // ── Asset (IT asset register) ─────────────────────────────────
-export type AssetStatus = '운영' | '점검' | '미사용' | '폐기'
+export type AssetStatus = '운영' | '점검' | '미사용' | '폐기' | '이전대상'
 
 export interface Asset {
   id: string
@@ -85,6 +85,15 @@ export interface Asset {
   portList?: Port[]  // ports(개수)로부터 생성되는 개별 포트 배열 — 케이블 연결의 실제 대상
   frontImageUrl?: string
   backImageUrl?: string
+  // ── Relocation plan (이전 계획) ─────────────────────────────
+  /** 이전 목적지 — 새 전산실 이름 또는 랙 위치 등 자유 텍스트 */
+  relocationTarget?: string
+  /** 이전 예정일 (YYYY-MM-DD) */
+  relocationDate?: string
+  /** 이전 우선순위 — 1=1차, 2=2차… 작을수록 먼저. 미지정 시 정렬 시 맨 뒤로 */
+  relocationPriority?: number
+  /** 이전완료 처리 시각(YYYY-MM-DD) — 설정돼 있으면 완료 이력에 뜬다 */
+  relocationCompletedAt?: string
 }
 
 // ── Cabling ─────────────────────────────────────────────────
@@ -155,6 +164,6 @@ export interface FloorProject {
 }
 
 // ── UI state ──────────────────────────────────────────────────
-export type AppMode   = '2d' | '3d' | 'asset' | 'cabling'
+export type AppMode   = '2d' | '3d' | 'asset' | 'cabling' | 'relocation'
 export type EditTool  = 'wall' | 'door' | 'column' | 'rack' | 'pdu' | 'equip' | null
 export type SelectType = 'rack' | 'wall' | 'door' | 'column' | 'pdu' | 'equip' | 'connection' | null

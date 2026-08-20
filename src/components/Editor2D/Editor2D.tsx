@@ -71,7 +71,7 @@ export const Editor2D = forwardRef<SVGSVGElement>(function Editor2D(_, ref) {
 
   if (!project) return <div style={{ padding: 40, opacity: .5 }}>프로젝트를 로드 중…</div>
 
-  const { floorCols, floorRows, walls, doors, columns, pdus, racks, devices, equips } = project
+  const { floorCols, floorRows, walls, doors, columns, pdus, racks, devices, equips, assets } = project
   const Z = TILE * zoom
   const svgW = floorCols * Z, svgH = floorRows * Z
 
@@ -314,11 +314,12 @@ export const Editor2D = forwardRef<SVGSVGElement>(function Editor2D(_, ref) {
     const px = r.x * Z, py = r.y * Z, pw = tW * Z, ph = tD * Z
     const isSel = selType === 'rack' && selId === r.id
     const over = cap.uPct >= 100 || cap.weightPct >= 100 || cap.powerPct >= 100
+    const hasRelocation = ir.some(d => assets.find(a => a.deviceId === d.id)?.status === '이전대상')
     const resizeHandles = isSel ? [
       { x: px + pw - 6, y: py + ph / 2 - 6, w: 8, h: 12, cursor: 'ew-resize', axis: 'w' as const },
       { x: px + pw / 2 - 6, y: py + ph - 6, w: 12, h: 8, cursor: 'ns-resize', axis: 'd' as const },
     ] : []
-    return { r, px, py, pw, ph, tW, tD, isSel, over, cap, ir: ir.length, resizeHandles }
+    return { r, px, py, pw, ph, tW, tD, isSel, over, cap, ir: ir.length, hasRelocation, resizeHandles }
   })
 
   const toolHint = editTool
@@ -482,7 +483,7 @@ export const Editor2D = forwardRef<SVGSVGElement>(function Editor2D(_, ref) {
           })}
 
           {/* Racks */}
-          {racksR.map(({ r, px, py, pw, ph, isSel, over, ir, resizeHandles }) => {
+          {racksR.map(({ r, px, py, pw, ph, isSel, over, ir, hasRelocation, resizeHandles }) => {
             const rot = r.rotation ?? 0
             const cx = px + pw / 2, cy = py + ph / 2
             return (
@@ -500,6 +501,12 @@ export const Editor2D = forwardRef<SVGSVGElement>(function Editor2D(_, ref) {
                 <line x1={px + 2} y1={py + 3} x2={px + pw - 2} y2={py + 3} stroke={isSel ? '#2563eb' : (r.color ?? '#6b7280')} strokeWidth={2.5} strokeLinecap="round"/>
                 <text x={cx} y={cy + 5} fontSize={9} textAnchor="middle" fill="#1f2937" fontWeight="600" transform={`rotate(${-rot},${cx},${cy})`}>{r.name}</text>
                 <text x={cx} y={cy + 16} fontSize={8} textAnchor="middle" fill="#6b7280" transform={`rotate(${-rot},${cx},${cy})`}>{r.u}U · {ir}장비</text>
+                {hasRelocation && (
+                  <g transform={`rotate(${-rot},${cx},${cy})`} style={{ pointerEvents: 'none' }}>
+                    <circle cx={px + pw - 8} cy={py + 8} r={7} fill="#f59e0b" stroke="#fff" strokeWidth={1}/>
+                    <text x={px + pw - 8} y={py + 11} fontSize={7} textAnchor="middle" fill="#fff" fontWeight="700">이전</text>
+                  </g>
+                )}
                 {resizeHandles.map((h, i) => (
                   <rect key={i} x={h.x} y={h.y} width={h.w} height={h.h}
                     fill="#2563eb" stroke="#fff" strokeWidth={1.5} style={{ cursor: h.cursor }}

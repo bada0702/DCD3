@@ -8,3 +8,4 @@ out/
 .gstack/
 dev-server.log
 dev-server.pid
+.worktrees/

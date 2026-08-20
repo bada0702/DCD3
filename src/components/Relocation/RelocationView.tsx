@@ -36,7 +36,7 @@ export function RelocationView() {
   const sortArrow = (key: RelocationSortKey) => (sortKey === key ? (sortDir === 'asc' ? ' ▲' : ' ▼') : '')
 
   const completeRelocation = (id: string) =>
-    updateAsset(id, { status: '운영', relocationCompletedAt: new Date().toISOString().slice(0, 10) })
+    updateAsset(id, { status: '운영', relocationCompletedAt: new Date().toLocaleDateString('ko-KR', { year: 'numeric', month: '2-digit', day: '2-digit' }).replace(/\. /g, '-').replace('.', '') })
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', height: '100%' }}>

@@ -502,9 +502,9 @@ export const Editor2D = forwardRef<SVGSVGElement>(function Editor2D(_, ref) {
                 <text x={cx} y={cy + 5} fontSize={9} textAnchor="middle" fill="#1f2937" fontWeight="600" transform={`rotate(${-rot},${cx},${cy})`}>{r.name}</text>
                 <text x={cx} y={cy + 16} fontSize={8} textAnchor="middle" fill="#6b7280" transform={`rotate(${-rot},${cx},${cy})`}>{r.u}U · {ir}장비</text>
                 {hasRelocation && (
-                  <g transform={`rotate(${-rot},${cx},${cy})`} style={{ pointerEvents: 'none' }}>
-                    <circle cx={px + pw - 8} cy={py + 8} r={7} fill="#f59e0b" stroke="#fff" strokeWidth={1}/>
-                    <text x={px + pw - 8} y={py + 11} fontSize={7} textAnchor="middle" fill="#fff" fontWeight="700">이전</text>
+                  <g transform={`rotate(${-rot},${px + pw - 8},${py + 8})`} style={{ pointerEvents: 'none' }}>
+                    <circle cx={px + pw - 8} cy={py + 8} r={8} fill="#f59e0b" stroke="#fff" strokeWidth={1}/>
+                    <text x={px + pw - 8} y={py + 11} fontSize={8} textAnchor="middle" fill="#fff" fontWeight="700">이전</text>
                   </g>
                 )}
                 {resizeHandles.map((h, i) => (

@@ -211,12 +211,21 @@ Co-Authored-By: Claude Sonnet 5 <noreply@anthropic.com>"
 
 **Files:**
 - Modify: `src/components/AssetBoard/AssetEditModal.tsx:10`
-- Modify: `src/components/AssetBoard/AssetBoard.tsx:8-13` (`STATUS_STYLE`)
 - Modify: `src/components/AssetBoard/AssetBoard.tsx:95` (필터 칩 배열)
+- Modify: `src/components/AssetBoard/AssetBoard.tsx:38-39`(필터 매칭 로직)
 
 **Interfaces:**
 - Consumes: `AssetStatus`(Task 1)
 - Produces: 없음(기존 UI에 값만 추가) — 이후 태스크와 무관.
+
+**⚠️ Task 1 실행 중 발견된 사실(반영 완료):** `AssetBoard.tsx`의
+`STATUS_STYLE: Record<AssetStatus, React.CSSProperties>`는 `AssetStatus`의 모든
+값에 대해 키가 있어야 컴파일되는 타입이라, Task 1에서 `AssetStatus`에
+`'이전대상'`을 추가하자마자 `STATUS_STYLE`도 같이 고치지 않으면 `tsc`가 실패했다.
+그래서 Task 1 구현자가 `STATUS_STYLE`에 `'이전대상': { background:'#e9d5ff',
+color:'#6b21a8' }` 항목을 이미 추가해 커밋했다(리뷰 승인됨, SDD 원장 참고).
+**이 Task 3에서는 `STATUS_STYLE`을 다시 건드리지 않는다** — 이미 존재하고
+정상 동작한다. 아래 Step 1~2만 수행한다.
 
 - [ ] **Step 1: `AssetEditModal`의 상태 드롭다운에 추가**
 
@@ -226,21 +235,7 @@ Co-Authored-By: Claude Sonnet 5 <noreply@anthropic.com>"
 const STATUSES: AssetStatus[] = ['운영','점검','미사용','폐기','이전대상']
 ```
 
-- [ ] **Step 2: `AssetBoard`의 상태 배지 스타일에 추가**
-
-`src/components/AssetBoard/AssetBoard.tsx:8-13`을 다음으로 교체:
-
-```ts
-const STATUS_STYLE: Record<AssetStatus, React.CSSProperties> = {
-  '운영': { background:'#dbeafe', color:'#1e40af' },
-  '점검': { background:'#fef3c7', color:'#92400e' },
-  '미사용': { background:'#f3f4f6', color:'#374151' },
-  '폐기': { background:'#fee2e2', color:'#991b1b' },
-  '이전대상': { background:'#ffedd5', color:'#9a3412' },
-}
-```
-
-- [ ] **Step 3: `AssetBoard`의 상태 필터 칩에 추가**
+- [ ] **Step 2: `AssetBoard`의 상태 필터 칩에 추가**
 
 `src/components/AssetBoard/AssetBoard.tsx:95`의
 `(['운영','점검','미사용','폐기'] as AssetStatus[])`를
@@ -251,12 +246,12 @@ const STATUS_STYLE: Record<AssetStatus, React.CSSProperties> = {
 `['운영','점검','미사용','폐기','이전대상'].includes(f)`로 교체 — 필터 칩과 매칭 배열이
 어긋나면 새 칩을 눌러도 필터링이 안 된다.
 
-- [ ] **Step 4: 타입 체크 + 빌드로 확인**
+- [ ] **Step 3: 타입 체크 + 빌드로 확인**
 
 Run: `npx tsc --noEmit -p . && npx vite build`
 Expected: 에러 없음, 빌드 성공
 
-- [ ] **Step 5: Commit**
+- [ ] **Step 4: Commit**
 
 ```bash
 git add src/components/AssetBoard/AssetEditModal.tsx src/components/AssetBoard/AssetBoard.tsx
